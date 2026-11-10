@@ -130,6 +130,8 @@ void connection_release(connection_ptr p) {
         "%s\n%s",
         "There is a result object still in use.",
         "The connection will be automatically released when it is closed");
+  } else if (p.get() != nullptr && (*p)->has_abandoned_result()) {
+    Rcpp::warning("A result was garbage collected without `dbClearResult()`.");
   }
   p.release();
 }
