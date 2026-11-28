@@ -33,6 +33,8 @@ test_that("SQLServer", {
     "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "clear_result_return_statement",
     "cannot_clear_result_twice_statement",
+    "clear_result_return_query_arrow", # Invalid CTAS syntax
+    "cannot_clear_result_twice_query_arrow", # Invalid CTAS syntax
     "send_statement.*", # Invalid CTAS syntax
     "execute_atomic", # Invalid CTAS syntax
     "execute_immediate", # Invalid CTAS syntax
@@ -71,6 +73,7 @@ test_that("SQLServer", {
   ))
   DBItest::test_meta(c(
     "column_info_consistent", # TODO
+    "column_info_consistent_unnamed", # TODO
     "bind_empty",
     "rows_affected_query",
     "rows_affected_statement",
