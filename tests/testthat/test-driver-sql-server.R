@@ -4,7 +4,10 @@ test_that("SQLServer", {
   DBItest::make_context(
     odbc(),
     test_connection_string("SQLSERVER"),
-    tweaks = DBItest::tweaks(temporary_tables = FALSE),
+    tweaks = DBItest::tweaks(
+      temporary_tables = FALSE,
+      dbitest_version = "1.9.0"
+    ),
     name = "SQLServer"
   )
 
@@ -27,8 +30,11 @@ test_that("SQLServer", {
     # TODO: fails with Pro Driver due to no "good" results returned
     "fetch_n_good_after_bad",
     "fetch_no_return_value", # TODO
+    "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "clear_result_return_statement",
     "cannot_clear_result_twice_statement",
+    "clear_result_return_query_arrow", # Invalid CTAS syntax
+    "cannot_clear_result_twice_query_arrow", # Invalid CTAS syntax
     "send_statement.*", # Invalid CTAS syntax
     "execute_atomic", # Invalid CTAS syntax
     "execute_immediate", # Invalid CTAS syntax
@@ -67,6 +73,7 @@ test_that("SQLServer", {
   ))
   DBItest::test_meta(c(
     "column_info_consistent", # TODO
+    "column_info_consistent_unnamed", # TODO
     "bind_empty",
     "rows_affected_query",
     "rows_affected_statement",

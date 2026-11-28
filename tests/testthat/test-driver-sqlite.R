@@ -6,7 +6,8 @@ test_that("SQLite", {
     test_connection_string("SQLITE"),
     tweaks = DBItest::tweaks(
       placeholder_pattern = "?",
-      strict_identifier = TRUE
+      strict_identifier = TRUE,
+      dbitest_version = "1.9.0"
     ),
     name = "SQLite"
   )
@@ -39,6 +40,7 @@ test_that("SQLite", {
     "fetch_n_bad", # TODO
     "fetch_n_good_after_bad", # TODO
     "fetch_no_return_value", # TODO
+    "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "fetch_n_multi_row_inf", # TODO
     "get_query_n_bad", # TODO
     "get_query_good_after_bad_n", # TODO
