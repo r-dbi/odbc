@@ -6,7 +6,7 @@ test_that("MySQL", {
     test_connection_string("MYSQL"),
     tweaks = DBItest::tweaks(
       temporary_tables = FALSE,
-      dbitest_version = "1.8.3.6"
+      dbitest_version = "1.9.0"
     ),
     name = "MySQL"
   )

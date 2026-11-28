@@ -7,7 +7,7 @@ test_that("PostgreSQL", {
     tweaks = DBItest::tweaks(
       temporary_tables = FALSE,
       placeholder_pattern = "?",
-      dbitest_version = "1.8.3.6"
+      dbitest_version = "1.9.0"
     ),
     name = "PostgreSQL"
   )

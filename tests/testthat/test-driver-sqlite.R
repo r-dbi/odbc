@@ -7,7 +7,7 @@ test_that("SQLite", {
     tweaks = DBItest::tweaks(
       placeholder_pattern = "?",
       strict_identifier = TRUE,
-      dbitest_version = "1.8.3.6"
+      dbitest_version = "1.9.0"
     ),
     name = "SQLite"
   )

@@ -6,7 +6,7 @@ test_that("SQLServer", {
     test_connection_string("SQLSERVER"),
     tweaks = DBItest::tweaks(
       temporary_tables = FALSE,
-      dbitest_version = "1.8.3.6"
+      dbitest_version = "1.9.0"
     ),
     name = "SQLServer"
   )

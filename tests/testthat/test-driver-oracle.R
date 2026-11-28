@@ -4,7 +4,7 @@ test_that("Oracle", {
   DBItest::make_context(
     odbc(),
     test_connection_string("ORACLE"),
-    tweaks = DBItest::tweaks(dbitest_version = "1.8.3.6"),
+    tweaks = DBItest::tweaks(dbitest_version = "1.9.0"),
     name = "Oracle"
   )
 
