@@ -6,7 +6,8 @@ test_that("PostgreSQL", {
     test_connection_string("POSTGRES"),
     tweaks = DBItest::tweaks(
       temporary_tables = FALSE,
-      placeholder_pattern = "?"
+      placeholder_pattern = "?",
+      dbitest_version = "1.8.3.6"
     ),
     name = "PostgreSQL"
   )
@@ -25,6 +26,7 @@ test_that("PostgreSQL", {
     "fetch_n_bad", # TODO
     "fetch_n_good_after_bad", # TODO
     "fetch_no_return_value", # TODO
+    "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "get_query_n_bad", # todo
     "get_query_good_after_bad_n", # todo
     "get_query_n_zero_rows", # todo

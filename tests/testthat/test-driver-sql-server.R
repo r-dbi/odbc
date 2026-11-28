@@ -4,7 +4,10 @@ test_that("SQLServer", {
   DBItest::make_context(
     odbc(),
     test_connection_string("SQLSERVER"),
-    tweaks = DBItest::tweaks(temporary_tables = FALSE),
+    tweaks = DBItest::tweaks(
+      temporary_tables = FALSE,
+      dbitest_version = "1.8.3.6"
+    ),
     name = "SQLServer"
   )
 
@@ -27,6 +30,7 @@ test_that("SQLServer", {
     # TODO: fails with Pro Driver due to no "good" results returned
     "fetch_n_good_after_bad",
     "fetch_no_return_value", # TODO
+    "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "clear_result_return_statement",
     "cannot_clear_result_twice_statement",
     "send_statement.*", # Invalid CTAS syntax

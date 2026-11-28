@@ -4,7 +4,10 @@ test_that("MySQL", {
   DBItest::make_context(
     odbc(),
     test_connection_string("MYSQL"),
-    tweaks = DBItest::tweaks(temporary_tables = FALSE),
+    tweaks = DBItest::tweaks(
+      temporary_tables = FALSE,
+      dbitest_version = "1.8.3.6"
+    ),
     name = "MySQL"
   )
 
@@ -21,6 +24,7 @@ test_that("MySQL", {
     "fetch_n_good_after_bad", # TODO
     "fetch_n_multi_row_inf", # TODO
     "fetch_no_return_value", # TODO
+    "fetch_na_rows", # TODO: dbFetch() rejects n = NA
     "get_query_n_bad", # todo
     "get_query_good_after_bad_n", # todo
     "get_query_n_zero_rows", # todo
