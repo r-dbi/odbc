@@ -18,3 +18,5 @@ testing/
 .DS_Store
 tnsnames.ora
 docs
+tests/testthat/_problems/
+tests/testthat/testthat-problems.rds
