@@ -35,7 +35,7 @@ setMethod("odbcDataType", "Spark SQL", function(con, obj, ...) {
     date = "DATE",
     binary = "BINARY",
     integer = "INT",
-    int64 = "INT",
+    int64 = "BIGINT",
     double = "DOUBLE",
     character = "VARCHAR(255)",
     logical = "BOOLEAN",
