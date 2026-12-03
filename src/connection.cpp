@@ -1,8 +1,10 @@
 #include "Rcpp.h"
 #include "condition.h"
 #include "nanodbc.h"
+#include "odbc_result.h"
 #include "odbc_types.h"
 #include "r_types.h"
+#include "utils.h"
 
 using namespace odbc;
 
@@ -313,6 +315,45 @@ void set_transaction_isolation(connection_ptr const& p, size_t level) {
   auto c = (*p)->connection();
   SQLSetConnectAttr(
       c->native_dbc_handle(), SQL_ATTR_TXN_ISOLATION, (SQLPOINTER)level, 0);
+}
+
+// ODBC 4.0 attributes for handing a driver new credentials on an open
+// connection; not all driver managers define them yet.
+#ifndef SQL_ATTR_CREDENTIALS
+#define SQL_ATTR_CREDENTIALS 122
+#endif
+#ifndef SQL_ATTR_REFRESH_CONNECTION
+#define SQL_ATTR_REFRESH_CONNECTION 123
+#endif
+#ifndef SQL_REFRESH_NOW
+#define SQL_REFRESH_NOW -1
+#endif
+
+// [[Rcpp::export]]
+void connection_refresh_credentials(
+    connection_ptr const& p, std::string const& connection_string) {
+  auto c = (*p)->connection();
+  SQLHDBC dbc = c->native_dbc_handle();
+  try {
+    SQLRETURN rc = SQLSetConnectAttr(
+        dbc,
+        SQL_ATTR_CREDENTIALS,
+        (SQLPOINTER)connection_string.c_str(),
+        SQL_NTS);
+    if (!SQL_SUCCEEDED(rc)) {
+      throw nanodbc::database_error(dbc, SQL_HANDLE_DBC);
+    }
+    rc = SQLSetConnectAttr(
+        dbc,
+        SQL_ATTR_REFRESH_CONNECTION,
+        (SQLPOINTER)(intptr_t)SQL_REFRESH_NOW,
+        SQL_IS_INTEGER);
+    if (!SQL_SUCCEEDED(rc)) {
+      throw nanodbc::database_error(dbc, SQL_HANDLE_DBC);
+    }
+  } catch (const nanodbc::database_error& e) {
+    utils::raise_error(odbc_error(e, "", *(*p)->output_encoder()));
+  }
 }
 
 // [[Rcpp::export]]
