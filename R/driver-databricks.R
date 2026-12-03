@@ -132,7 +132,9 @@ setMethod(
     )
     # Perform some sanity checks on MacOS
     configure_simba(spark_simba_config(args$driver), action = "modify")
-    inject(dbConnect(odbc(), !!!args))
+    con <- inject(dbConnect(odbc(), !!!args))
+    workbench_track_token(con, args)
+    con
   }
 )
 
@@ -540,7 +542,7 @@ workbench_databricks_token <- function(host, cfg_file) {
   }
   line <- grepl("token = ", cfg, fixed = TRUE)
   token <- gsub("token = ", "", cfg[line])
-  if (nchar(token) == 0) {
+  if (length(token) != 1 || nchar(token) == 0) {
     return(NULL)
   }
   token
@@ -574,4 +576,79 @@ spark_simba_config <- function(driver) {
     )
   }
   return(list(path = res, url = URL))
+}
+
+# Workbench renews the token in its config file before the token expires, but
+# an open connection keeps the token it was opened with and fails once that
+# token expires (#653). For connections opened with a Workbench token, hand the
+# driver the current token whenever Workbench has renewed it.
+#
+# Entries are keyed by the connection's pointer address and hold a weak
+# reference to the pointer. Once a connection is garbage collected without
+# dbDisconnect(), the reference loses its key, so a later connection that
+# reuses the address does not inherit the entry.
+workbench_tokens <- new.env(parent = emptyenv())
+
+workbench_track_token <- function(conn, args) {
+  cfg_file <- Sys.getenv("DATABRICKS_CONFIG_FILE")
+  token <- args$auth_accesstoken
+  if (is.null(token) || !grepl("posit-workbench", cfg_file, fixed = TRUE)) {
+    return(invisible())
+  }
+  if (!identical(workbench_databricks_token(args$host, cfg_file), token)) {
+    return(invisible())
+  }
+  workbench_tokens[[obj_address(conn@ptr)]] <- new_weakref(
+    key = conn@ptr,
+    value = new_environment(list(args = args))
+  )
+  invisible()
+}
+
+workbench_refresh_token <- function(conn) {
+  key <- obj_address(conn@ptr)
+  ref <- workbench_tokens[[key]]
+  if (is.null(ref)) {
+    return(invisible())
+  }
+  if (is.null(wref_key(ref))) {
+    rm(list = key, envir = workbench_tokens)
+    return(invisible())
+  }
+  state <- wref_value(ref)
+  cfg_file <- Sys.getenv("DATABRICKS_CONFIG_FILE")
+  if (!file.exists(cfg_file)) {
+    return(invisible())
+  }
+  token <- workbench_databricks_token(state$args$host, cfg_file)
+  if (is.null(token) || identical(token, state$args$auth_accesstoken)) {
+    return(invisible())
+  }
+  args <- state$args
+  args$auth_accesstoken <- token
+  tryCatch(
+    {
+      connection_refresh_credentials(conn@ptr, build_connection_string(args))
+      state$args <- args
+    },
+    error = function(cnd) {
+      rm(list = key, envir = workbench_tokens)
+      cli::cli_warn(
+        c(
+          "Can't hand the renewed Workbench token to this connection.",
+          i = "It keeps its current token until that expires."
+        ),
+        parent = cnd
+      )
+    }
+  )
+  invisible()
+}
+
+workbench_forget_token <- function(conn) {
+  key <- obj_address(conn@ptr)
+  if (exists(key, envir = workbench_tokens, inherits = FALSE)) {
+    rm(list = key, envir = workbench_tokens)
+  }
+  invisible()
 }

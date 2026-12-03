@@ -15,6 +15,7 @@ OdbcResult <- function(
   params = NULL,
   immediate = FALSE
 ) {
+  workbench_refresh_token(connection)
   if (nzchar(connection@encoding)) {
     statement <- enc2iconv(statement, connection@encoding)
   }
