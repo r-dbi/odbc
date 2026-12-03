@@ -333,6 +333,7 @@ setMethod(
       name <- escapePattern(name)
       column_name <- escapePattern(column_name)
     }
+    workbench_refresh_token(conn)
     connection_sql_columns(
       conn@ptr,
       table_name = name,
@@ -409,6 +410,7 @@ setMethod(
       schema_name <- escapePattern(schema_name)
       name <- escapePattern(name)
     }
+    workbench_refresh_token(conn)
     connection_sql_tables(
       conn@ptr,
       catalog_name = catalog_name,

@@ -8,6 +8,8 @@
 
 * Views once again show their icon in the RStudio Connections Pane.
 
+* `databricks()` connections that use Posit Workbench-managed credentials now pick up the token Workbench renews, instead of failing once the token they were opened with expires (#653).
+
 * `dbExistsTable()` no longer treats `_` as a wildcard on SQL Server.
 
 # odbc 1.7.2

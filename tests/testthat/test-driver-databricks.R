@@ -408,3 +408,119 @@ test_that("DATABRICKS_CLIENT_ID still triggers M2M when AUTH_TYPE is not workloa
   expect_equal(auth$auth_client_secret, "def")
   expect_equal(auth$auth_flow, 1)
 })
+
+test_that("an open connection gets the token Workbench renewed", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = old"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  refreshed <- character()
+  local_mocked_bindings(
+    connection_refresh_credentials = function(p, connection_string) {
+      refreshed <<- c(refreshed, connection_string)
+    }
+  )
+  con <- new("OdbcConnection", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+  args <- list(
+    host = "some-host",
+    authMech = 11,
+    auth_flow = 0,
+    auth_accesstoken = "old"
+  )
+
+  workbench_track_token(con, args)
+  workbench_refresh_token(con)
+  expect_equal(refreshed, character())
+
+  writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
+  workbench_refresh_token(con)
+  workbench_refresh_token(con)
+  expect_equal(
+    refreshed,
+    "host=some-host;authMech=11;auth_flow=0;auth_accesstoken=new"
+  )
+})
+
+test_that("connections not opened with the Workbench token are left alone", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(
+    c("[workbench]", "host = some-host", "token = workbench"),
+    cfg_file
+  )
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  local_mocked_bindings(
+    connection_refresh_credentials = function(...) stop("not expected")
+  )
+  con <- new("OdbcConnection", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+
+  workbench_track_token(
+    con,
+    list(host = "some-host", auth_accesstoken = "viewer")
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = renewed"), cfg_file)
+  expect_no_error(workbench_refresh_token(con))
+})
+
+test_that("an entry left by another connection at the same address is dropped", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = renewed"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  local_mocked_bindings(
+    connection_refresh_credentials = function(...) stop("not expected")
+  )
+  con <- new("OdbcConnection", ptr = new("externalptr"))
+  key <- obj_address(con@ptr)
+  local({
+    # Stands in for the pointer of a connection that was garbage collected.
+    gone <- new.env()
+    workbench_tokens[[key]] <- new_weakref(
+      key = gone,
+      value = new_environment(
+        list(args = list(host = "some-host", auth_accesstoken = "old"))
+      )
+    )
+  })
+  gc()
+  withr::defer(workbench_forget_token(con))
+
+  expect_no_error(workbench_refresh_token(con))
+  expect_null(workbench_tokens[[key]])
+})
+
+test_that("a refresh the driver rejects warns once and keeps the connection usable", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = old"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  local_mocked_bindings(
+    connection_refresh_credentials = function(...) {
+      stop("Optional feature not implemented")
+    }
+  )
+  con <- new("OdbcConnection", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+  workbench_track_token(con, list(host = "some-host", auth_accesstoken = "old"))
+
+  writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
+  expect_snapshot(workbench_refresh_token(con))
+  expect_no_warning(workbench_refresh_token(con))
+})
+
+test_that("a config file caught mid-rewrite yields no token", {
+  cfg_file <- withr::local_tempfile(
+    lines = c("[workbench]", "host = some-host", "token = a", "token = b")
+  )
+  expect_null(workbench_databricks_token("some-host", cfg_file))
+})
