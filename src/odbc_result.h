@@ -74,6 +74,8 @@ public:
 
   bool active();
 
+  void mark_user_cleared(); // dbClearResult(), as opposed to GC
+
   ~odbc_result();
 
 private:
@@ -89,6 +91,7 @@ private:
   bool complete_;
   bool bound_;
   bool immediate_;
+  bool user_cleared_;
   std::shared_ptr<Iconv> output_encoder_;
   std::shared_ptr<Iconv> column_name_encoder_;
 

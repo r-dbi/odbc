@@ -24,7 +24,12 @@ void odbc_connection::set_current_result(odbc_result* r) {
 
   cancel_current_result();
   current_result_ = r;
+  if (r != nullptr) abandoned_result_ = false;
 }
+
+void odbc_connection::abandon_current_result() { abandoned_result_ = true; }
+
+bool odbc_connection::has_abandoned_result() const { return abandoned_result_; }
 
 odbc_connection::odbc_connection(
     std::string const& connection_string,
@@ -37,6 +42,7 @@ odbc_connection::odbc_connection(
     Rcpp::Nullable<Rcpp::List> const& r_attributes,
     bool const& interruptible_execution)
     : current_result_(nullptr),
+      abandoned_result_(false),
       timezone_out_str_(timezone_out),
       bigint_mapping_(bigint_mapping),
       output_encoder_(nullptr),
