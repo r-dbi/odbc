@@ -589,6 +589,24 @@ setMethod(
   }
 )
 
+# Connections Pane preview of a stored procedure or function. By default, list
+# its parameters; drivers that can fetch a routine's source may show that.
+setGeneric(
+  "odbcPreviewRoutine",
+  function(conn, rowLimit, routine, catalog = NULL, schema = NULL) {
+    standardGeneric("odbcPreviewRoutine")
+  }
+)
+
+setMethod(
+  "odbcPreviewRoutine",
+  "OdbcConnection",
+  function(conn, rowLimit, routine, catalog = NULL, schema = NULL) {
+    params <- procedureParameters(conn, routine, catalog, schema)
+    params[seq_len(min(nrow(params), rowLimit)), , drop = FALSE]
+  }
+)
+
 setGeneric(
   "odbcConnectionCatalogs",
   valueClass = "character",

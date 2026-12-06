@@ -4,6 +4,8 @@
   alongside tables and views, enumerated via the ODBC `SQLProcedures` call,
   each with its own icon.
 
+* On SQL Server, previewing a stored procedure or function in the Connections Pane shows its source code, falling back to its parameters when the source is unavailable.
+
 * Snowflake: expanding a database in the Connections Pane now lists only that database's schemas.
 
 * Views once again show their icon in the RStudio Connections Pane.

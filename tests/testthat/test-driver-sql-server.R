@@ -361,52 +361,111 @@ test_that("odbcPreviewObject doesn't warn about pending rows", {
   expect_equal(nrow(res), 3)
 })
 
-test_that("odbcPreviewObject() lists a routine's parameters", {
+test_that("odbcPreviewObject() shows a routine's source", {
   con <- test_con("SQLSERVER")
   proc <- "odbc_preview_proc"
   fn <- "odbc_preview_fn"
   dbExecute(con, paste0("DROP PROCEDURE IF EXISTS dbo.", proc))
   dbExecute(con, paste0("DROP FUNCTION IF EXISTS dbo.", fn))
-  dbExecute(
-    con,
-    paste0(
-      "CREATE PROCEDURE dbo.",
-      proc,
-      " @x int, @y decimal(10, 2) OUTPUT AS SET @y = @x"
-    )
+  proc_sql <- paste0(
+    "CREATE PROCEDURE dbo.",
+    proc,
+    " @x int, @y decimal(10, 2) OUTPUT\nAS\nSET @y = @x"
   )
-  dbExecute(
-    con,
-    paste0(
-      "CREATE FUNCTION dbo.",
-      fn,
-      " (@x int) RETURNS int AS BEGIN RETURN @x END"
-    )
+  fn_sql <- paste0(
+    "CREATE FUNCTION dbo.",
+    fn,
+    " (@x int) RETURNS int\r\nAS BEGIN RETURN @x END"
   )
+  dbExecute(con, proc_sql)
+  dbExecute(con, fn_sql)
   on.exit({
     dbExecute(con, paste0("DROP PROCEDURE IF EXISTS dbo.", proc))
     dbExecute(con, paste0("DROP FUNCTION IF EXISTS dbo.", fn))
   })
+  db <- dbGetQuery(con, "SELECT DB_NAME() AS db")$db
 
   res <- odbcPreviewObject(
     con,
     rowLimit = 10,
     procedure = proc,
     schema = "dbo",
-    catalog = "master"
+    catalog = db
   )
-  expect_equal(res$parameter, c("@RETURN_VALUE", "@x", "@y"))
-  expect_equal(res$direction, c("return", "in", "inout"))
-  expect_equal(res$type, c("int", "int", "decimal"))
-  expect_equal(res$digits[3], 2)
+  expect_equal(res$definition, strsplit(proc_sql, "\n")[[1]])
+
+  res <- odbcPreviewObject(con, rowLimit = 10, procedure = proc)
+  expect_equal(res$definition, strsplit(proc_sql, "\n")[[1]])
 
   res <- odbcPreviewObject(
     con,
     rowLimit = 1,
     `function` = fn,
     schema = "dbo",
-    catalog = "master"
+    catalog = db
   )
+  expect_equal(
+    res$definition,
+    paste0("CREATE FUNCTION dbo.", fn, " (@x int) RETURNS int")
+  )
+})
+
+test_that("odbcPreviewObject() reads a routine's source from its catalog", {
+  con <- test_con("SQLSERVER")
+  proc <- "odbc_preview_tempdb_proc"
+  proc_sql <- paste0("CREATE PROCEDURE dbo.", proc, " AS SELECT 1")
+  drop_proc <- function() {
+    dbExecute(
+      con,
+      paste0(
+        "EXEC tempdb.sys.sp_executesql N'DROP PROCEDURE IF EXISTS dbo.",
+        proc,
+        "'"
+      )
+    )
+  }
+  drop_proc()
+  dbExecute(con, paste0("EXEC tempdb.sys.sp_executesql N'", proc_sql, "'"))
+  on.exit(drop_proc())
+
+  res <- odbcPreviewObject(
+    con,
+    rowLimit = 10,
+    procedure = proc,
+    schema = "dbo",
+    catalog = "tempdb"
+  )
+  expect_equal(res$definition, proc_sql)
+})
+
+test_that("odbcPreviewObject() lists an encrypted routine's parameters", {
+  con <- test_con("SQLSERVER")
+  proc <- "odbc_preview_encrypted_proc"
+  dbExecute(con, paste0("DROP PROCEDURE IF EXISTS dbo.", proc))
+  dbExecute(
+    con,
+    paste0(
+      "CREATE PROCEDURE dbo.",
+      proc,
+      " @x int, @y decimal(10, 2) OUTPUT WITH ENCRYPTION AS SET @y = @x"
+    )
+  )
+  on.exit(dbExecute(con, paste0("DROP PROCEDURE IF EXISTS dbo.", proc)))
+  db <- dbGetQuery(con, "SELECT DB_NAME() AS db")$db
+
+  res <- odbcPreviewObject(
+    con,
+    rowLimit = 10,
+    procedure = proc,
+    schema = "dbo",
+    catalog = db
+  )
+  expect_equal(res$parameter, c("@RETURN_VALUE", "@x", "@y"))
+  expect_equal(res$direction, c("return", "in", "inout"))
+  expect_equal(res$type, c("int", "int", "decimal"))
+  expect_equal(res$digits[3], 2)
+
+  res <- odbcPreviewObject(con, rowLimit = 1, procedure = proc)
   expect_equal(res$parameter, "@RETURN_VALUE")
 })
 
@@ -418,11 +477,14 @@ test_that("a failing SQLProcedureColumns yields no parameters", {
 
   flds <- odbcListColumns(con, procedure = "x", schema = "dbo")
   expect_equal(nrow(flds), 0)
-  preview <- odbcPreviewObject(
-    con,
-    rowLimit = 5,
-    procedure = "x",
-    schema = "dbo"
+  # Reading the routine's source cancels the pending result.
+  expect_snapshot(
+    preview <- odbcPreviewObject(
+      con,
+      rowLimit = 5,
+      procedure = "x",
+      schema = "dbo"
+    )
   )
   expect_equal(nrow(preview), 0)
 })
