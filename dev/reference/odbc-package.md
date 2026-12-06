@@ -34,4 +34,6 @@ Other contributors:
 
 - Google Inc. (cctz library) \[copyright holder\]
 
+- Paweł Kuna (Tabler Icons) \[copyright holder\]
+
 - Posit Software, PBC \[copyright holder, funder\]

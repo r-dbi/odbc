@@ -16,6 +16,9 @@
 - **Google Inc.**. Copyright holder.  
   cctz library
 
+- **Paweł Kuna**. Copyright holder.  
+  Tabler Icons
+
 - **Posit Software, PBC**. Copyright holder, funder.
 
 ## Citation
