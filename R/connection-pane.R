@@ -393,11 +393,10 @@ odbcPreviewObject.OdbcConnection <- function(
   check_string(schema, allow_null = TRUE)
   check_string(catalog, allow_null = TRUE)
 
-  # Routines have no rows; preview their parameters.
+  # Routines have no rows to preview.
   routine <- procedure %||% `function`
   if (!is.null(routine)) {
-    params <- procedureParameters(connection, routine, catalog, schema)
-    return(params[seq_len(min(nrow(params), rowLimit)), , drop = FALSE])
+    return(odbcPreviewRoutine(connection, rowLimit, routine, catalog, schema))
   }
 
   # extract object name from arguments

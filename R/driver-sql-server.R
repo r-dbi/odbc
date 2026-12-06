@@ -219,6 +219,55 @@ setMethod(
   }
 )
 
+# Preview a routine as its T-SQL source, one row per line. Falls back to the
+# parameter list when the source is unavailable.
+setMethod(
+  "odbcPreviewRoutine",
+  "Microsoft SQL Server",
+  function(conn, rowLimit, routine, catalog = NULL, schema = NULL) {
+    definition <- sqlServerRoutineDefinition(conn, routine, catalog, schema)
+    if (is.null(definition)) {
+      return(callNextMethod())
+    }
+    lines <- strsplit(definition, "\r?\n")[[1]]
+    data.frame(
+      definition = lines[seq_len(min(length(lines), rowLimit))],
+      stringsAsFactors = FALSE
+    )
+  }
+)
+
+# OBJECT_DEFINITION() only resolves objects in the current database, so read
+# the catalog's own sys.sql_modules instead.
+sqlServerRoutineDefinition <- function(conn, routine, catalog, schema) {
+  id <- dbQuoteIdentifier(
+    conn,
+    Id(catalog = catalog, schema = schema, table = routine)
+  )
+  modules <- dbQuoteIdentifier(
+    conn,
+    Id(catalog = catalog, schema = "sys", table = "sql_modules")
+  )
+
+  res <- tryCatch(
+    dbGetQuery(
+      conn,
+      paste0(
+        "SELECT definition FROM ",
+        modules,
+        " WHERE object_id = OBJECT_ID(?)"
+      ),
+      params = list(as.character(id))
+    ),
+    error = \(e) NULL
+  )
+  definition <- res[["definition"]]
+  if (length(definition) != 1 || is.na(definition) || !nzchar(definition)) {
+    return(NULL)
+  }
+  definition
+}
+
 #' @rdname SQLServer
 #' @description
 #' ## `sqlCreateTable()`

@@ -17,6 +17,14 @@
       )
       
 
+# a failing SQLProcedureColumns yields no parameters
+
+    Code
+      preview <- odbcPreviewObject(con, rowLimit = 5, procedure = "x", schema = "dbo")
+    Condition
+      Warning:
+      Cancelling previous query
+
 # can create / write to temp table
 
     `temporary` is `TRUE`, but table name doesn't use # prefix.
