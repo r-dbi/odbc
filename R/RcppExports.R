@@ -81,8 +81,8 @@ set_transaction_isolation <- function(p, level) {
     invisible(.Call(`_odbc_set_transaction_isolation`, p, level))
 }
 
-connection_refresh_credentials <- function(p, connection_string) {
-    invisible(.Call(`_odbc_connection_refresh_credentials`, p, connection_string))
+connection_refresh_credentials <- function(p, credentials) {
+    invisible(.Call(`_odbc_connection_refresh_credentials`, p, credentials))
 }
 
 bigint_mappings <- function() {

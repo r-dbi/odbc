@@ -44,6 +44,14 @@ following deltas for R package inclusion:
 When updating cctz again, compare the vendored tree against upstream and carry
 these deltas forward only if they are still required by odbc.
 
+## Vendored nanodbc
+
+The vendored copy in `src/nanodbc` is older than upstream `nanodbc/nanodbc`, which requires C++14.
+It carries these backports:
+
+- `connection::set_attribute()`, upstream in nanodbc/nanodbc#588, sets an attribute on an open connection; `databricks()` uses it to hand the driver a renewed Workbench token (#653).
+  The vendored version takes the older tuple-based `connection::attribute`.
+
 ## Future directions
 
 - Convert from using Rcpp to using cpp11.

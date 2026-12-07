@@ -418,8 +418,8 @@ test_that("an open connection gets the token Workbench renewed", {
   withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
   refreshed <- character()
   local_mocked_bindings(
-    connection_refresh_credentials = function(p, connection_string) {
-      refreshed <<- c(refreshed, connection_string)
+    connection_refresh_credentials = function(p, credentials) {
+      refreshed <<- c(refreshed, credentials)
     }
   )
   con <- new("OdbcConnection", ptr = new("externalptr"))
@@ -438,10 +438,7 @@ test_that("an open connection gets the token Workbench renewed", {
   writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
   workbench_refresh_token(con)
   workbench_refresh_token(con)
-  expect_equal(
-    refreshed,
-    "host=some-host;authMech=11;auth_flow=0;auth_accesstoken=new"
-  )
+  expect_equal(refreshed, "Auth_AccessToken=new")
 })
 
 test_that("connections not opened with the Workbench token are left alone", {
@@ -523,4 +520,10 @@ test_that("a config file caught mid-rewrite yields no token", {
     lines = c("[workbench]", "host = some-host", "token = a", "token = b")
   )
   expect_null(workbench_databricks_token("some-host", cfg_file))
+})
+
+test_that("Databricks connections share the Spark SQL methods", {
+  expect_equal(connection_parent_class("Spark SQL"), "OdbcConnection")
+  expect_equal(connection_parent_class("Databricks SQL"), "Spark SQL")
+  expect_equal(connection_parent_class("PostgreSQL"), "OdbcConnection")
 })

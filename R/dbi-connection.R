@@ -77,7 +77,6 @@ setMethod("dbDisconnect", "OdbcConnection", function(conn, ...) {
   }
 
   on_connection_closed(conn)
-  workbench_forget_token(conn)
   connection_release(conn@ptr)
   invisible(TRUE)
 })
@@ -304,7 +303,6 @@ setMethod(
 #' @inheritParams DBI::dbBegin
 #' @export
 setMethod("dbBegin", "OdbcConnection", function(conn, ...) {
-  workbench_refresh_token(conn)
   connection_begin(conn@ptr)
   invisible(TRUE)
 })
@@ -315,7 +313,6 @@ setMethod("dbBegin", "OdbcConnection", function(conn, ...) {
 #' @inheritParams DBI::dbCommit
 #' @export
 setMethod("dbCommit", "OdbcConnection", function(conn, ...) {
-  workbench_refresh_token(conn)
   connection_commit(conn@ptr)
   invisible(TRUE)
 })
@@ -326,7 +323,6 @@ setMethod("dbCommit", "OdbcConnection", function(conn, ...) {
 #' @inheritParams DBI::dbRollback
 #' @export
 setMethod("dbRollback", "OdbcConnection", function(conn, ...) {
-  workbench_refresh_token(conn)
   connection_rollback(conn@ptr)
   invisible(TRUE)
 })

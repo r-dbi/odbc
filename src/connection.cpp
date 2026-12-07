@@ -426,26 +426,17 @@ void set_transaction_isolation(connection_ptr const& p, size_t level) {
 
 // [[Rcpp::export]]
 void connection_refresh_credentials(
-    connection_ptr const& p, std::string const& connection_string) {
+    connection_ptr const& p, std::string const& credentials) {
   auto c = (*p)->connection();
-  SQLHDBC dbc = c->native_dbc_handle();
   try {
-    SQLRETURN rc = SQLSetConnectAttr(
-        dbc,
-        SQL_ATTR_CREDENTIALS,
-        (SQLPOINTER)connection_string.c_str(),
-        SQL_NTS);
-    if (!SQL_SUCCEEDED(rc)) {
-      throw nanodbc::database_error(dbc, SQL_HANDLE_DBC);
-    }
-    rc = SQLSetConnectAttr(
-        dbc,
-        SQL_ATTR_REFRESH_CONNECTION,
-        (SQLPOINTER)(intptr_t)SQL_REFRESH_NOW,
-        SQL_IS_INTEGER);
-    if (!SQL_SUCCEEDED(rc)) {
-      throw nanodbc::database_error(dbc, SQL_HANDLE_DBC);
-    }
+    c->set_attribute(
+        nanodbc::connection::attribute{
+            SQL_ATTR_CREDENTIALS, SQL_NTS, (void*)credentials.c_str()});
+    c->set_attribute(
+        nanodbc::connection::attribute{
+            SQL_ATTR_REFRESH_CONNECTION,
+            SQL_IS_INTEGER,
+            (void*)(intptr_t)SQL_REFRESH_NOW});
   } catch (const nanodbc::database_error& e) {
     utils::raise_error(odbc_error(e, "", *(*p)->output_encoder()));
   }

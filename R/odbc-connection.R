@@ -66,7 +66,11 @@ OdbcConnection <- function(
   if (is.null(class)) {
     class <- getClassDef(info$dbms.name, where = class_cache, inherits = FALSE)
     if (is.null(class) || methods::isVirtualClass(class)) {
-      setClass(info$dbms.name, contains = "OdbcConnection", where = class_cache)
+      setClass(
+        info$dbms.name,
+        contains = connection_parent_class(info$dbms.name),
+        where = class_cache
+      )
     }
   }
   new(
@@ -77,6 +81,16 @@ OdbcConnection <- function(
     encoding = encoding,
     connectionString = decompose_connection_string(connection_string)
   )
+}
+
+# Drivers for Databricks report "Spark SQL" or a name with "Databricks" in it;
+# either way the connection gets the Spark SQL methods.
+connection_parent_class <- function(dbms_name) {
+  if (grepl("databricks", dbms_name, ignore.case = TRUE)) {
+    "Spark SQL"
+  } else {
+    "OdbcConnection"
+  }
 }
 
 #' Quote special character when connecting
@@ -333,7 +347,6 @@ setMethod(
       name <- escapePattern(name)
       column_name <- escapePattern(column_name)
     }
-    workbench_refresh_token(conn)
     connection_sql_columns(
       conn@ptr,
       table_name = name,
@@ -410,7 +423,6 @@ setMethod(
       schema_name <- escapePattern(schema_name)
       name <- escapePattern(name)
     }
-    workbench_refresh_token(conn)
     connection_sql_tables(
       conn@ptr,
       catalog_name = catalog_name,

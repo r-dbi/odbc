@@ -248,13 +248,13 @@ BEGIN_RCPP
 END_RCPP
 }
 // connection_refresh_credentials
-void connection_refresh_credentials(connection_ptr const& p, std::string const& connection_string);
-RcppExport SEXP _odbc_connection_refresh_credentials(SEXP pSEXP, SEXP connection_stringSEXP) {
+void connection_refresh_credentials(connection_ptr const& p, std::string const& credentials);
+RcppExport SEXP _odbc_connection_refresh_credentials(SEXP pSEXP, SEXP credentialsSEXP) {
 BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< connection_ptr const& >::type p(pSEXP);
-    Rcpp::traits::input_parameter< std::string const& >::type connection_string(connection_stringSEXP);
-    connection_refresh_credentials(p, connection_string);
+    Rcpp::traits::input_parameter< std::string const& >::type credentials(credentialsSEXP);
+    connection_refresh_credentials(p, credentials);
     return R_NilValue;
 END_RCPP
 }

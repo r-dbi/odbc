@@ -12,6 +12,7 @@ setMethod(
   "odbcConnectionSchemas",
   "Spark SQL",
   function(conn, catalog_name = NULL) {
+    workbench_refresh_token(conn)
     if (is.null(catalog_name)) {
       return(callNextMethod())
     }

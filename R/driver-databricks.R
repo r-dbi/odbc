@@ -1,5 +1,6 @@
 #' @include dbi-connection.R
 #' @include dbi-driver.R
+#' @include driver-spark.R
 NULL
 
 
@@ -600,7 +601,7 @@ workbench_track_token <- function(conn, args) {
   }
   workbench_tokens[[obj_address(conn@ptr)]] <- new_weakref(
     key = conn@ptr,
-    value = new_environment(list(args = args))
+    value = new_environment(list(host = args$host, token = token))
   )
   invisible()
 }
@@ -620,16 +621,17 @@ workbench_refresh_token <- function(conn) {
   if (!file.exists(cfg_file)) {
     return(invisible())
   }
-  token <- workbench_databricks_token(state$args$host, cfg_file)
-  if (is.null(token) || identical(token, state$args$auth_accesstoken)) {
+  token <- workbench_databricks_token(state$host, cfg_file)
+  if (is.null(token) || identical(token, state$token)) {
     return(invisible())
   }
-  args <- state$args
-  args$auth_accesstoken <- token
   tryCatch(
     {
-      connection_refresh_credentials(conn@ptr, build_connection_string(args))
-      state$args <- args
+      connection_refresh_credentials(
+        conn@ptr,
+        build_connection_string(list(Auth_AccessToken = token))
+      )
+      state$token <- token
     },
     error = function(cnd) {
       rm(list = key, envir = workbench_tokens)
@@ -652,3 +654,82 @@ workbench_forget_token <- function(conn) {
   }
   invisible()
 }
+
+# The calls that reach the server first hand the driver a renewed token. They
+# are methods on "Spark SQL", the class Databricks connections share (see
+# connection_parent_class()); other Spark connections have no tracked token.
+
+setMethod(
+  "dbSendQuery",
+  c("Spark SQL", "character"),
+  function(conn, statement, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "dbSendStatement",
+  c("Spark SQL", "character"),
+  function(conn, statement, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "dbAppendTable",
+  "Spark SQL",
+  function(conn, name, value, ..., row.names = NULL) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod("dbBegin", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod("dbCommit", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod("dbRollback", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod("dbDisconnect", "Spark SQL", function(conn, ...) {
+  workbench_forget_token(conn)
+  callNextMethod()
+})
+
+setMethod(
+  "odbcConnectionColumns",
+  c("Spark SQL", "character"),
+  function(conn, name, ..., exact = FALSE) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionTables",
+  c("Spark SQL", "character"),
+  function(conn, name, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod("odbcConnectionCatalogs", "Spark SQL", function(conn) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod("odbcConnectionTableTypes", "Spark SQL", function(conn) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
