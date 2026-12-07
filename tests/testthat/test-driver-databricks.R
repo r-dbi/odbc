@@ -529,22 +529,36 @@ test_that("a config file caught mid-rewrite yields no token", {
 
 test_that("Spark SQL calls that reach the server refresh the token first", {
   refreshed <- 0
-  tables <- NULL
+  seen <- list()
+  record <- function(what) {
+    function(p, ...) {
+      seen[[what]] <<- list(...)
+      data.frame()
+    }
+  }
   local_mocked_bindings(
     workbench_refresh_token = function(conn) refreshed <<- refreshed + 1,
     connection_sql_catalogs = \(p) "c",
-    connection_sql_tables = function(p, ...) {
-      tables <<- list(...)
-      data.frame()
-    }
+    connection_sql_tables = record("tables"),
+    connection_sql_columns = record("columns"),
+    connection_sql_procedures = record("procedures"),
+    connection_sql_procedure_columns = record("procedure_columns")
   )
   con <- new("Spark SQL", ptr = new("externalptr"), quote = "`")
 
   odbcConnectionCatalogs(con)
   expect_equal(refreshed, 1)
 
-  odbcConnectionTables(con, DBI::SQL("`s`.`t`"))
-  expect_equal(tables$table_name, "t")
-  expect_equal(tables$schema_name, "s")
-  expect_gte(refreshed, 2)
+  name <- DBI::SQL("`s`.`t`")
+  expect_no_message(odbcConnectionTables(con, name))
+  expect_no_message(odbcConnectionColumns(con, name))
+  expect_no_message(odbcConnectionProcedures(con, name))
+  expect_no_message(odbcConnectionProcedureColumns(con, name))
+  expect_equal(seen$tables$table_name, "t")
+  expect_equal(seen$tables$schema_name, "s")
+  expect_equal(seen$columns$table_name, "t")
+  expect_equal(seen$procedures$procedure_name, "t")
+  expect_equal(seen$procedures$schema_name, "s")
+  expect_equal(seen$procedure_columns$schema_name, "s")
+  expect_gte(refreshed, 5)
 })

@@ -72,7 +72,12 @@ test_that("odbcConnectionColumns has no ambiguous (Driver, SQL) dispatch", {
   # `c(Driver, "character")` method leaves `(Driver, SQL)` ambiguous against the
   # base `c("OdbcConnection", "SQL")` method, producing an S4 NOTE. Drivers that
   # override the character method must also define the SQL method.
-  for (driver in c("Oracle", "Snowflake", "Microsoft SQL Server")) {
+  for (driver in c(
+    "Oracle",
+    "Snowflake",
+    "Microsoft SQL Server",
+    "Spark SQL"
+  )) {
     expect_true(
       existsMethod("odbcConnectionColumns", c(driver, "SQL")),
       info = driver

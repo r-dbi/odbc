@@ -131,10 +131,10 @@ setMethod(
       pwd = pwd,
       ...
     )
+    # Checked first, since connecting can take long enough for a renewal.
+    from_workbench <- is_workbench_token(args)
     # Perform some sanity checks on MacOS
     configure_simba(spark_simba_config(args$driver), action = "modify")
-    # Checked before connecting, which can take long enough for a renewal.
-    from_workbench <- is_workbench_token(args)
     con <- inject(dbConnect(odbc(), !!!args))
     if (from_workbench) {
       workbench_track_token(con, args)
@@ -791,6 +791,14 @@ setMethod(
   function(conn, name, ...) {
     workbench_refresh_token(conn)
     callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionProcedures",
+  c("Spark SQL", "SQL"),
+  function(conn, name, ...) {
+    odbcConnectionProcedures(conn, dbUnquoteIdentifier(conn, name)[[1]], ...)
   }
 )
 
