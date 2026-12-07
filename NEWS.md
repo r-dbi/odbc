@@ -10,6 +10,8 @@
 
 * `dbExistsTable()` no longer treats `_` as a wildcard on SQL Server.
 
+* `dbCreateTable()` and `dbWriteTable()` now create `BIGINT` columns for `integer64` data on PostgreSQL, MySQL, and other backends with separate 32-bit and 64-bit integer types (#1044).
+
 # odbc 1.7.2
 
 * odbc now requires R 4.2.0.

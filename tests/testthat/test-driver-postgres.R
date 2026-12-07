@@ -1,5 +1,22 @@
 skip_if_no_unixodbc()
 
+test_that("creating and writing PostgreSQL tables preserves integer64 values", {
+  con <- test_con("POSTGRES")
+  on.exit(dbDisconnect(con))
+  data <- data.frame(
+    id = bit64::as.integer64(c("-2147483649", "9007199254740993", NA))
+  )
+
+  dbWriteTable(con, "odbc_bigint_write", data, temporary = TRUE)
+  written <- dbReadTable(con, "odbc_bigint_write")
+  expect_identical(sort(written$id, na.last = TRUE), data$id)
+
+  dbCreateTable(con, "odbc_bigint_append", data, temporary = TRUE)
+  dbAppendTable(con, "odbc_bigint_append", data)
+  appended <- dbReadTable(con, "odbc_bigint_append")
+  expect_identical(sort(appended$id, na.last = TRUE), data$id)
+})
+
 test_that("PostgreSQL", {
   DBItest::make_context(
     odbc(),
