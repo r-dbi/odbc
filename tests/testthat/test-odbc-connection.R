@@ -90,3 +90,9 @@ test_that("odbcConnectionColumns has no ambiguous (Driver, SQL) dispatch", {
     expect_false(any(grepl("would also be valid", msgs)), info = driver)
   }
 })
+
+test_that("Databricks connections share the Spark SQL methods", {
+  expect_equal(connection_parent_class("Spark SQL"), "OdbcConnection")
+  expect_equal(connection_parent_class("Databricks SQL"), "Spark SQL")
+  expect_equal(connection_parent_class("PostgreSQL"), "OdbcConnection")
+})

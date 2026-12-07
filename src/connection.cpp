@@ -5,6 +5,7 @@
 #include "odbc_types.h"
 #include "r_types.h"
 #include "utils.h"
+#include <cstdint>
 
 using namespace odbc;
 
@@ -436,7 +437,7 @@ void connection_refresh_credentials(
         nanodbc::connection::attribute{
             SQL_ATTR_REFRESH_CONNECTION,
             SQL_IS_INTEGER,
-            (void*)(intptr_t)SQL_REFRESH_NOW});
+            (void*)(std::intptr_t)SQL_REFRESH_NOW});
   } catch (const nanodbc::database_error& e) {
     utils::raise_error(odbc_error(e, "", *(*p)->output_encoder()));
   }

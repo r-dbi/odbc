@@ -130,7 +130,7 @@
       ! Databricks OIDC token exchange response did not contain an access token.
       i Verify the federation policy is configured correctly in Databricks.
 
-# a refresh the driver rejects warns once and keeps the connection usable
+# a refresh the driver rejects warns once per renewed token
 
     Code
       workbench_refresh_token(con)

@@ -4729,7 +4729,7 @@ void* connection::native_env_handle() const
     return impl_->native_env_handle();
 }
 
-// Backported from nanodbc/nanodbc (connection::set_attribute).
+// Backported from nanodbc/nanodbc#588 (connection::set_attribute).
 void connection::set_attribute(attribute const& attr)
 {
     impl_->set_attribute(std::get<0>(attr), std::get<1>(attr), std::get<2>(attr));
