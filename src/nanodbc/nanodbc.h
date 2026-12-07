@@ -1450,6 +1450,18 @@ public:
     /// \brief Returns the native ODBC environment handle.
     void* native_env_handle() const;
 
+    /// \brief Sets an attribute on the connected connection, calling `SQLSetConnectAttr`.
+    ///
+    /// For example, it hands the driver new credentials with `SQL_ATTR_CREDENTIALS` and applies
+    /// them with `SQL_ATTR_REFRESH_CONNECTION`. Attributes needed before connecting go to
+    /// connect(), which reallocates the handle and so drops any set here earlier. A string
+    /// value is narrow unless `UNICODE` maps the call to `SQLSetConnectAttrW`, as for the
+    /// attributes passed to connect().
+    /// \param attr The attribute and its value.
+    /// \throws database_error
+    /// \see connect(), attribute
+    void set_attribute(attribute const& attr);
+
     /// \brief Returns information from the ODBC connection as a string.
     template <class T>
     T get_info(short info_type) const;

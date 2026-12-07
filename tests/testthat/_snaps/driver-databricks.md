@@ -130,3 +130,14 @@
       ! Databricks OIDC token exchange response did not contain an access token.
       i Verify the federation policy is configured correctly in Databricks.
 
+# a refresh the driver rejects warns once per renewed token
+
+    Code
+      workbench_refresh_token(con)
+    Condition
+      Warning:
+      Can't hand the renewed Workbench token to this connection.
+      i It keeps its current token until that expires.
+      Caused by error in `connection_refresh_credentials()`:
+      ! Optional feature not implemented
+
