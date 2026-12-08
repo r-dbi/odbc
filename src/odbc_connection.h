@@ -46,6 +46,9 @@ public:
   void set_current_result(odbc_result* r);
   bool has_result() const;
 
+  void abandon_current_result(); // current result GC'd without dbClearResult()
+  bool has_abandoned_result() const;
+
   cctz::time_zone timezone() const;
   std::string timezone_out_str() const;
   const std::shared_ptr<Iconv> output_encoder() const;
@@ -57,6 +60,7 @@ private:
   std::shared_ptr<nanodbc::connection> c_;
   std::unique_ptr<nanodbc::transaction> t_;
   odbc_result* current_result_;
+  bool abandoned_result_;
   cctz::time_zone timezone_;
   cctz::time_zone timezone_out_;
   std::string timezone_out_str_;
