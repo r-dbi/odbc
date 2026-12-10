@@ -1,5 +1,10 @@
 # odbc (development version)
 
+* Fixed a crash (use-after-free) when connecting with `attributes = list(azure_token = ...)`,
+  `sf_private_key` or `sf_private_key_password`: the attribute buffers now live
+  as long as the connection. Microsoft ODBC Driver 18 for SQL Server read the
+  freed access token when it reconnected in the background (#1062).
+
 * The RStudio/Posit Connections Pane now lists stored procedures and functions
   alongside tables and views, enumerated via the ODBC `SQLProcedures` call,
   each with its own icon.
