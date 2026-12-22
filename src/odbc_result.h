@@ -40,7 +40,6 @@ private:
 class odbc_result {
 public:
   struct param_data {
-    std::map<short, std::vector<std::string>> strings_;
     std::map<short, std::vector<std::vector<uint8_t>>> raws_;
     std::map<short, std::vector<nanodbc::time>> times_;
     std::map<short, std::vector<nanodbc::timestamp>> timestamps_;
@@ -144,8 +143,7 @@ private:
       Rcpp::List const& data,
       short column,
       size_t start,
-      size_t size,
-      param_data& buffers);
+      size_t size);
 
   template<typename T>
   void bind_raw(

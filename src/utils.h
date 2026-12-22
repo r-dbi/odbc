@@ -21,6 +21,7 @@ namespace utils {
   /// \param utf8 A UTF-8 encoded string (as produced by [R]).
   /// \return The equivalent `nanodbc::string_type`.
   nanodbc::string_type to_nanodbc_string(const std::string& utf8);
+  nanodbc::string_type to_nanodbc_string(const char* utf8);
 
   /// \brief Convert a `nanodbc::string_type` returned by nanodbc into a UTF-8
   /// encoded `std::string` suitable for handing back to [R].

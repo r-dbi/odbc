@@ -392,6 +392,28 @@ test_that("can bind NA values", {
   expect_equal(as.double(values[[6]]), as.double(received[[6]]))
 })
 
+test_that("dbBind preserves mixed encodings, empty strings and NULLs across batches", {
+  con <- test_con("SQLSERVER")
+  dbExecute(con, "CREATE TABLE dbo.odbc_bound_text (id int, txt nvarchar(200))")
+  on.exit(dbExecute(con, "DROP TABLE dbo.odbc_bound_text"))
+
+  values <- c(
+    iconv("M\u00fcller", "UTF-8", "latin1"),
+    NA_character_,
+    "",
+    "\u6771\u4eac",
+    strrep("\U0001f415", 50)
+  )
+  rs <- dbSendStatement(con, "INSERT INTO dbo.odbc_bound_text VALUES (?, ?)")
+  tryCatch(
+    dbBind(rs, list(seq_along(values), values), batch_rows = 2),
+    finally = dbClearResult(rs)
+  )
+
+  res <- dbGetQuery(con, "SELECT txt FROM dbo.odbc_bound_text ORDER BY id")
+  expect_identical(res$txt, enc2utf8(values))
+})
+
 test_that("can parse SQL server identifiers", {
   con <- test_con("SQLSERVER")
   input <- DBI::SQL(c(

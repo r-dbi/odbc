@@ -2,6 +2,7 @@
 #include <string>
 #include <future>
 #include <cstdint>
+#include <cstring>
 #include "utils.h"
 #if !defined(_WIN32) && !defined(_WIN64)
 #include <signal.h>
@@ -69,11 +70,10 @@ namespace {
     }
   }
 
-  nanodbc::string_type utf8_to_wide(const std::string& utf8)
+  nanodbc::string_type utf8_to_wide(const char* utf8, std::size_t n)
   {
     nanodbc::string_type out;
-    out.reserve(utf8.size());
-    const std::size_t n = utf8.size();
+    out.reserve(n);
     std::size_t i = 0;
     while (i < n) {
       const unsigned char lead = static_cast<unsigned char>(utf8[i]);
@@ -142,7 +142,12 @@ namespace {
 
   nanodbc::string_type to_nanodbc_string(const std::string& utf8)
   {
-    return utf8.empty() ? nanodbc::string_type() : utf8_to_wide(utf8);
+    return utf8_to_wide(utf8.data(), utf8.size());
+  }
+
+  nanodbc::string_type to_nanodbc_string(const char* utf8)
+  {
+    return utf8_to_wide(utf8, std::strlen(utf8));
   }
 
   std::string from_nanodbc_string(const nanodbc::string_type& str)

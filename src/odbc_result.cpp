@@ -143,7 +143,7 @@ void odbc_result::bind_columns(
     break;
   case ustring_t:
   case string_t:
-    bind_string(obj, data, column, start, size, buffers);
+    bind_string(obj, data, column, start, size);
     break;
   case raw_t:
     bind_raw(obj, data, column, start, size, buffers);
@@ -295,7 +295,6 @@ odbc_result::~odbc_result() {
 }
 
 void odbc_result::clear_buffers() {
-  buffers_.strings_.clear();
   buffers_.raws_.clear();
   buffers_.times_.clear();
   buffers_.timestamps_.clear();
@@ -380,33 +379,23 @@ void odbc_result::bind_string(
     Rcpp::List const& data,
     short column,
     size_t start,
-    size_t size,
-    param_data& buffers) {
-  buffers.nulls_[column] = std::vector<uint8_t>(size, false);
-  buffers.strings_[column].reserve(size);
+    size_t size) {
+  SEXP values = data[column];
+  std::vector<nanodbc::string_type> strings;
+  strings.reserve(size);
+  auto nulls = std::make_unique<bool[]>(size);
   for (size_t i = 0; i < size; ++i) {
-    auto value = STRING_ELT(data[column], start + i);
+    SEXP value = STRING_ELT(values, start + i);
     if (value == NA_STRING) {
-      buffers.nulls_[column][i] = true;
-      buffers.strings_[column].push_back("");
-      continue;
+      nulls[i] = true;
+      strings.emplace_back();
+    } else {
+      strings.push_back(to_nanodbc_string(Rf_translateCharUTF8(value)));
     }
-    // In the wide ("W") build values are sent to the driver as Unicode. Force
-    // the [R] string to UTF-8 (regardless of its native/latin1/UTF-8 marking)
-    // so it can be transcoded to the wide string_type.
-    const char* v = Rf_translateCharUTF8(value);
-    buffers.strings_[column].push_back(v);
   }
 
-  // In the wide ("W") build nanodbc expects wide string_type values, so
-  // transcode the UTF-8 parameter values before binding.
-  std::vector<nanodbc::string_type> wide_strings;
-  wide_strings.reserve(buffers.strings_[column].size());
-  for (auto const& s : buffers.strings_[column]) {
-    wide_strings.push_back(to_nanodbc_string(s));
-  }
-  obj.bind_strings(
-      column, wide_strings, reinterpret_cast<bool*>(buffers.nulls_[column].data()));
+  // nanodbc copies the strings and null indicators into its own binding buffers.
+  obj.bind_strings(column, strings, nulls.get());
 }
 
 template<typename T>
