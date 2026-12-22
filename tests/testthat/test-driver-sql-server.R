@@ -804,6 +804,21 @@ test_that("varchar and column names round-trip as UTF-8 (#834)", {
     res <- dbReadTable(con, id, check.names = FALSE)
     expect_identical(Encoding(names(res)[2]), "UTF-8")
     expect_identical(Encoding(res$var_char_col[-1]), rep("UTF-8", 3))
+
+    # Also exercise SQLDescribeParam without dbWriteTable()'s column metadata.
+    # Convert on the server to check which characters were actually stored.
+    name <- dbQuoteIdentifier(con, id)
+    dbExecute(
+      con,
+      paste("INSERT INTO", name, "VALUES (?, 2)"),
+      params = list("r\u00e6ven")
+    )
+    sql <- paste(
+      "SELECT CAST(var_char_col AS nvarchar(5)) FROM",
+      name,
+      "WHERE [b\u00f8vs] = 2"
+    )
+    expect_identical(dbGetQuery(con, sql)[[1]], "r\u00e6ven")
   }
 
   check_roundtrip(conn, "defaults")

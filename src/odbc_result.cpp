@@ -2,8 +2,10 @@
 #include "integer64.h"
 #include "cctz/time_zone.h"
 #include "utils.h"
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <type_traits>
 
 #if R_VERSION < R_Version(4, 5, 0)
 #define Rf_isDataFrame(x) Rf_isFrame(x)
@@ -176,6 +178,25 @@ void odbc_result::describe_parameters(Rcpp::List const& x) {
       Rcpp::as<std::vector<short>>(type),
       Rcpp::as<std::vector<unsigned long>>(size),
       Rcpp::as<std::vector<short>>(scale));
+}
+
+// With AutoTranslate=no, even SQL_C_WCHAR input can be converted to client
+// bytes for a narrow SQL parameter. Let SQL Server perform the conversion
+// using the target column's collation instead (#834).
+static void use_unicode_parameter(nanodbc::statement& stmt, short column) {
+  unsigned long size = 0;
+  try {
+    auto type = stmt.parameter_type(column);
+    if (type != SQL_CHAR && type != SQL_VARCHAR && type != SQL_LONGVARCHAR)
+      return;
+    size = stmt.parameter_size(column);
+  } catch (const nanodbc::database_error&) {
+    // SQLDescribeParam can fail, e.g. for temporary tables. Use nvarchar(max)
+    // instead of nanodbc's narrow fallback in that case.
+  }
+  // SQL Server limits nvarchar(n) to 4000 UTF-16 code units. Zero means MAX.
+  stmt.describe_parameters(
+      {column}, {SQL_WVARCHAR}, {size > 4000 ? 0UL : size}, {0});
 }
 
 void odbc_result::bind_list(
@@ -384,6 +405,9 @@ void odbc_result::bind_string(
   std::vector<nanodbc::string_type> strings;
   strings.reserve(size);
   auto nulls = std::make_unique<bool[]>(size);
+  // Keep the declared types for ASCII parameters and table-valued columns.
+  bool check_encoding =
+      c_->msodbcsql_ && std::is_same<T, nanodbc::statement>::value;
   for (size_t i = 0; i < size; ++i) {
     SEXP value = STRING_ELT(values, start + i);
     if (value == NA_STRING) {
@@ -391,6 +415,12 @@ void odbc_result::bind_string(
       strings.emplace_back();
     } else {
       strings.push_back(to_nanodbc_string(Rf_translateCharUTF8(value)));
+      const auto& text = strings.back();
+      if (check_encoding && std::any_of(text.begin(), text.end(),
+              [](nanodbc::wide_char_t ch) { return ch > 0x7f; })) {
+        use_unicode_parameter(*s_, column);
+        check_encoding = false;
+      }
     }
   }
 

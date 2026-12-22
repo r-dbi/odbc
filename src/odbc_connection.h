@@ -58,5 +58,6 @@ private:
   std::string timezone_out_str_;
   bigint_map_t bigint_mapping_;
   bool interruptible_execution_;
+  bool msodbcsql_ = false;
 };
 } // namespace odbc
