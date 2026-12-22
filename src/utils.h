@@ -31,6 +31,8 @@ namespace utils {
   /// \return The equivalent UTF-8 encoded `std::string`.
   std::string from_nanodbc_string(const nanodbc::string_type& str);
 
+  // Return a CHARSXP with an explicit encoding, even in a non-UTF-8 locale.
+  SEXP to_r_string(const nanodbc::string_type& str);
 
   /// \brief Prepare connection attributes
   ///

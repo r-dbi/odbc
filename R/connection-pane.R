@@ -41,18 +41,24 @@ odbcListObjectTypes.default <- function(connection) {
   # See if we have views too.  A little more elaborate than just
   # checking if any( table_types == "VIEW" ), because some back-ends
   # may contain VIEW "look-alikes".  For example PostgreSQL/"MATVIEW".
-  # The icon url is that of the default Rstudio IDE resource location.
-  # It gets automatically pulled in for an object type "view" ( but
-  # not for some of the other ones ).  Should we not want to encode that
-  # dependency, we can just bring that PNG into this package.
+  # Don't supply an icon: front end will fall back to its built-in icon
+  # (looked up by type name, so just "view") when none is given.
   table_types <- tolower(string_values(odbcConnectionTableTypes(connection)))
   viewlike <- grep("view", table_types, value = TRUE)
   viewlike_types <- sapply(
     viewlike,
-    \(i) list(contains = "data", icon = "connections/objects/view.png"),
+    \(i) list(contains = "data"),
     simplify = FALSE
   )
   obj_types <- c(obj_types, viewlike_types)
+
+  obj_types <- c(
+    obj_types,
+    list(
+      procedure = list(contains = "data", icon = objectTypeIcon("procedure")),
+      `function` = list(contains = "data", icon = objectTypeIcon("function"))
+    )
+  )
 
   # check for schema support
   if (connection@info$supports.schema) {
@@ -65,6 +71,13 @@ odbcListObjectTypes.default <- function(connection) {
   }
 
   obj_types
+}
+
+# RStudio needs a PNG; Positron draws icons unscaled, so gets a 16px SVG.
+objectTypeIcon <- function(type) {
+  ext <- if (is_positron()) "svg" else "png"
+  path <- system.file("icons", paste0(type, ".", ext), package = "odbc")
+  if (nzchar(path)) path
 }
 
 #' List objects in a connection.
@@ -135,12 +148,33 @@ odbcListObjects.OdbcConnection <- function(
     odbcConnectionTables(connection, name, catalog, schema, table_type = type),
     error = \(e) NULL
   )
-  # just return a list of the objects and their types, possibly filtered by the
+  # a list of the table-like objects and their types, possibly filtered by the
   # options above
-  data.frame(
+  result <- data.frame(
     name = objs[["table_name"]],
     type = tolower(objs[["table_type"]])
   )
+
+  if (is.null(type) || tolower(type) %in% c("procedure", "function")) {
+    procs <- tryCatch(
+      odbcConnectionProcedures(connection, name, catalog, schema),
+      error = function(e) NULL
+    )
+    if (!is.null(procs) && nrow(procs) > 0) {
+      # SQL_PT_FUNCTION
+      kind <- ifelse(procs[["procedure_type"]] %in% 2L, "function", "procedure")
+      keep <- if (is.null(type)) TRUE else kind == tolower(type)
+      result <- rbind(
+        result,
+        data.frame(
+          name = procs[["procedure_name"]][keep],
+          type = kind[keep],
+          stringsAsFactors = FALSE
+        )
+      )
+    }
+  }
+  result
 }
 
 #' List columns in an object.
@@ -220,14 +254,23 @@ odbcListColumns.OdbcConnection <- function(
   connection,
   table = NULL,
   view = NULL,
+  procedure = NULL,
+  `function` = NULL,
   catalog = NULL,
   schema = NULL,
   ...
 ) {
   check_string(table, allow_null = TRUE)
   check_string(view, allow_null = TRUE)
+  check_string(procedure, allow_null = TRUE)
+  check_string(`function`, allow_null = TRUE, arg = "function")
   check_string(catalog, allow_null = TRUE)
   check_string(schema, allow_null = TRUE)
+
+  routine <- procedure %||% `function`
+  if (!is.null(routine)) {
+    return(procedureColumnsAsFields(connection, routine, catalog, schema))
+  }
 
   name <- validateObjectName(table, view, ...)
   # specify schema or catalog if given
@@ -242,6 +285,74 @@ odbcListColumns.OdbcConnection <- function(
   data.frame(
     name = cols[["name"]],
     type = cols[["field.type"]]
+  )
+}
+
+# Pane fields: name, and type with direction, e.g. "int (in)".
+procedureColumnsAsFields <- function(connection, procedure, catalog, schema) {
+  params <- procedureParameters(connection, procedure, catalog, schema)
+  data.frame(
+    name = params[["parameter"]],
+    type = paste0(
+      params[["type"]],
+      " (",
+      params[["direction"]],
+      ")",
+      recycle0 = TRUE
+    ),
+    stringsAsFactors = FALSE
+  )
+}
+
+procedureParameters <- function(connection, procedure, catalog, schema) {
+  params <- tryCatch(
+    odbcConnectionProcedureColumns(
+      connection,
+      name = procedure,
+      catalog_name = catalog,
+      schema_name = schema,
+      exact = TRUE
+    ),
+    error = \(e) NULL
+  )
+  if (is.null(params) || nrow(params) == 0) {
+    return(data.frame(
+      parameter = character(),
+      direction = character(),
+      type = character(),
+      size = integer(),
+      digits = integer(),
+      nullable = logical(),
+      stringsAsFactors = FALSE
+    ))
+  }
+  params <- params[order(params[["ordinal_position"]]), , drop = FALSE]
+
+  # ODBC COLUMN_TYPE codes
+  direction <- c(
+    "0" = "unknown",
+    "1" = "in",
+    "2" = "inout",
+    "3" = "result",
+    "4" = "out",
+    "5" = "return"
+  )[as.character(params[["column_type"]])]
+  direction[is.na(direction)] <- "unknown"
+
+  # Return values may be unnamed
+  nm <- params[["column_name"]]
+  nm[!nzchar(nm)] <- "<return value>"
+
+  data.frame(
+    parameter = nm,
+    direction = unname(direction),
+    type = params[["type_name"]],
+    size = params[["column_size"]],
+    digits = params[["decimal_digits"]],
+    # SQL_NO_NULLS (0), SQL_NULLABLE (1), SQL_NULLABLE_UNKNOWN (2)
+    nullable = c(FALSE, TRUE, NA)[params[["nullable"]] + 1],
+    stringsAsFactors = FALSE,
+    row.names = NULL
   )
 }
 
@@ -268,6 +379,8 @@ odbcPreviewObject.OdbcConnection <- function(
   rowLimit,
   table = NULL,
   view = NULL,
+  procedure = NULL,
+  `function` = NULL,
   schema = NULL,
   catalog = NULL,
   ...
@@ -275,8 +388,17 @@ odbcPreviewObject.OdbcConnection <- function(
   check_number_whole(rowLimit)
   check_string(table, allow_null = TRUE)
   check_string(view, allow_null = TRUE)
+  check_string(procedure, allow_null = TRUE)
+  check_string(`function`, allow_null = TRUE, arg = "function")
   check_string(schema, allow_null = TRUE)
   check_string(catalog, allow_null = TRUE)
+
+  # Routines have no rows; preview their parameters.
+  routine <- procedure %||% `function`
+  if (!is.null(routine)) {
+    params <- procedureParameters(connection, routine, catalog, schema)
+    return(params[seq_len(min(nrow(params), rowLimit)), , drop = FALSE])
+  }
 
   # extract object name from arguments
   name <- validateObjectName(table, view, ...)

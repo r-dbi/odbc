@@ -150,7 +150,10 @@ namespace {
     return str.empty() ? std::string() : wide_to_utf8(str);
   }
 
-
+  SEXP to_r_string(const nanodbc::string_type& str)
+  {
+    return Rf_mkCharCE(from_nanodbc_string(str).c_str(), CE_UTF8);
+  }
 
   std::shared_ptr< void > serialize_azure_token( const std::string& token )
   {
