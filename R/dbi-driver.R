@@ -195,7 +195,7 @@ setMethod(
     check_bool(interruptible)
 
     if (!is_windows() && length(locate_install_unixodbc()) == 0) {
-      error_install_unixodbc(call = caller_env())
+      error_install_unixodbc(call = quote(dbConnect()))
     }
 
     con <- OdbcConnection(

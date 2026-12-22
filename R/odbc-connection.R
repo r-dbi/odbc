@@ -17,7 +17,7 @@ OdbcConnection <- function(
   attributes = NULL,
   interruptible = getOption("odbc.interruptible", interactive()),
   .connection_string = NULL,
-  call = caller_env(2)
+  call = quote(dbConnect())
 ) {
   check_attributes(attributes, call = call)
 

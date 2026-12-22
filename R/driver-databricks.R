@@ -106,7 +106,7 @@ setMethod(
     pwd = NULL,
     ...
   ) {
-    call <- caller_env()
+    call <- quote(dbConnect())
     # For backward compatibility with RStudio connection string
     http_path <- check_exclusive(httpPath, HTTPPath, .call = call)
     check_string(
