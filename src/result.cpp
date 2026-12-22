@@ -1,12 +1,9 @@
 #include "odbc_result.h"
 #include "odbc_types.h"
 #include "sql_types.h"
-#include "utils.h"
 
 using namespace Rcpp;
 using namespace nanodbc;
-
-using odbc::utils::from_nanodbc_string;
 
 // [[Rcpp::export]]
 void result_release(result_ptr r) { r.release(); }
@@ -34,10 +31,9 @@ List result_fetch(result_ptr const& r, const int n_max = -1) {
 Rcpp::DataFrame result_column_info(result_ptr const& r) {
   auto result = r->result();
 
-  std::vector<std::string> names;
+  auto names = r->column_names();
   std::vector<std::string> field_type;
-  for (short i = 0; i < result->columns(); ++i) {
-    names.push_back(from_nanodbc_string(result->column_name(i)));
+  for (short i = 0; i < names.size(); ++i) {
     field_type.push_back(std::to_string(result->column_datatype(i)));
   }
 

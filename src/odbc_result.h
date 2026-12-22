@@ -64,6 +64,7 @@ public:
   void describe_parameters(Rcpp::List const& x);
   void bind_list(Rcpp::List const& x, bool use_transaction, size_t batch_rows);
   Rcpp::DataFrame fetch(int n_max = -1);
+  Rcpp::CharacterVector column_names() const;
 
   int rows_fetched();
 
@@ -91,7 +92,7 @@ private:
   std::map<short, param_data> tvp_buffers_;
 
   void clear_buffers();
-  void unbind_if_needed();
+  void unbind_if_needed(nanodbc::result& r, short ncols);
 
   // Private method - use only in constructor.
   // It will allocate nanodbc resources ( statement, result )
@@ -209,8 +210,6 @@ private:
 
   nanodbc::time as_time(double value);
 
-  std::vector<std::string> column_names(nanodbc::result const& r);
-
   double as_double(nanodbc::timestampoffset const& ts);
 
   double as_double(nanodbc::timestamp const& ts);
@@ -218,7 +217,7 @@ private:
   double as_double(nanodbc::date const& dt);
 
   Rcpp::List create_dataframe(
-      std::vector<r_type> types, std::vector<std::string> names, int n);
+      const std::vector<r_type>& types, const Rcpp::CharacterVector& names, int n);
 
   Rcpp::List resize_dataframe(Rcpp::List df, int n);
 

@@ -184,6 +184,37 @@ test_that("can enumerate stored procedure parameters", {
   expect_match(flds$type[flds$name == "@y"], "(inout)", fixed = TRUE)
 })
 
+test_that("procedure and parameter names support Latin-1 search patterns", {
+  con <- test_con("SQLSERVER")
+  proc <- "odbcGr\u00fcn"
+  param <- "@gr\u00f6sse"
+  dbExecute(
+    con,
+    paste0(
+      "CREATE PROCEDURE dbo.[",
+      proc,
+      "] ",
+      param,
+      " int AS SELECT ",
+      param
+    )
+  )
+  on.exit(dbExecute(con, paste0("DROP PROCEDURE dbo.[", proc, "]")))
+
+  pattern <- iconv(paste0(proc, "%"), "UTF-8", "latin1")
+  procs <- odbcConnectionProcedures(con, pattern, schema_name = "dbo")
+  expect_in(proc, procs$procedure_name)
+
+  params <- odbcConnectionProcedureColumns(
+    con,
+    iconv(proc, "UTF-8", "latin1"),
+    schema_name = "dbo",
+    column_name = iconv(param, "UTF-8", "latin1")
+  )
+  expect_identical(params$column_name, param)
+  expect_identical(Encoding(params$column_name), "UTF-8")
+})
+
 test_that("functions are listed separately from stored procedures", {
   con <- test_con("SQLSERVER")
   proc <- "odbc_kind_proc"
@@ -301,6 +332,44 @@ test_that("blobs can be retrieved out of order", {
     params = list(1L)
   )
   expect_equal(received2, values)
+})
+
+test_that("XML is read in full, including NULLs and following columns", {
+  con <- test_con("SQLSERVER")
+  res <- dbGetQuery(
+    con,
+    paste(
+      "SELECT CAST(doc AS XML) AS doc, id FROM (VALUES",
+      "(1, N'<x>' + REPLICATE(N'a', 73) + N'</x>'),",
+      "(2, N'<x>' + REPLICATE(N'\u00fc', 1200) + N'</x>'),",
+      "(3, NULL)) AS t(id, doc) ORDER BY id"
+    )
+  )
+  expect_identical(
+    res$doc,
+    c(
+      paste0("<x>", strrep("a", 73), "</x>"),
+      paste0("<x>", strrep("\u00fc", 1200), "</x>"),
+      NA_character_
+    )
+  )
+  expect_identical(res$id, 1:3)
+})
+
+test_that("XML is read in full after advancing to the next result set", {
+  con <- test_con("SQLSERVER")
+  res <- dbSendQuery(
+    con,
+    paste(
+      "SELECT CAST(N'<x>first</x>' AS XML) AS doc;",
+      "SELECT CAST(N'<x>' + REPLICATE(N'b', 1100) + N'</x>' AS XML) AS doc"
+    ),
+    immediate = TRUE
+  )
+  on.exit(dbClearResult(res))
+
+  expect_identical(dbFetch(res, n = 1)$doc, "<x>first</x>")
+  expect_identical(dbFetch(res)$doc, paste0("<x>", strrep("b", 1100), "</x>"))
 })
 
 test_that("can bind NA values", {
@@ -440,6 +509,44 @@ test_that("dates should always be interpreted in the system time zone (#398)", {
     params = as.Date("2019-01-01")
   )
   expect_equal(res[[1]], as.Date("2019-01-01"))
+})
+
+test_that("table and column filters respect Latin-1 input", {
+  con <- test_con("SQLSERVER")
+  table <- "odbcM\u00fcller"
+  column <- "Gr\u00f6sse"
+  dbExecute(con, paste0("CREATE TABLE dbo.[", table, "] ([", column, "] int)"))
+  on.exit(dbExecute(con, paste0("DROP TABLE dbo.[", table, "]")))
+
+  pattern <- iconv(table, "UTF-8", "latin1")
+  expect_identical(dbExistsTable(con, pattern, schema_name = "dbo"), TRUE)
+  tables <- odbcConnectionTables(con, pattern, schema_name = "dbo")
+  expect_identical(tables$table_name, table)
+  expect_identical(Encoding(tables$table_name), "UTF-8")
+
+  cols <- odbcConnectionColumns(
+    con,
+    pattern,
+    schema_name = "dbo",
+    column_name = iconv(column, "UTF-8", "latin1")
+  )
+  expect_identical(cols$name, column)
+  expect_identical(Encoding(cols$name), "UTF-8")
+})
+
+test_that("dbColumnInfo and dbFetch mark non-ASCII names as UTF-8", {
+  con <- test_con("SQLSERVER")
+  expected <- c("M\u00fcller", "\u6771\u4eac")
+  res <- dbSendQuery(con, "SELECT 1 AS [M\u00fcller], 2 AS [\u6771\u4eac]")
+  on.exit(dbClearResult(res))
+
+  info <- dbColumnInfo(res)$name
+  expect_identical(info, expected)
+  expect_identical(Encoding(info), c("UTF-8", "UTF-8"))
+  expect_identical(names(dbFetch(res, n = 0)), expected)
+  cols <- names(dbFetch(res))
+  expect_identical(cols, expected)
+  expect_identical(Encoding(cols), c("UTF-8", "UTF-8"))
 })
 
 test_that("UTF in VARCHAR is not truncated", {

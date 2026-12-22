@@ -15,6 +15,9 @@
 #ifndef SQL_DB2_XML
 #define SQL_DB2_XML (-370)
 #endif
+#ifndef SQL_SS_XML
+#define SQL_SS_XML (-152)
+#endif
 #ifndef SQL_SS_TIMESTAMPOFFSET
 #define SQL_SS_TIMESTAMPOFFSET (-155)
 #endif
@@ -225,7 +228,6 @@ Rcpp::DataFrame odbc_result::fetch(int n_max) {
   if (num_columns_ == 0) {
     return Rcpp::DataFrame();
   }
-  unbind_if_needed();
   try {
     return result_to_dataframe(*r_, n_max);
   } catch (...) {
@@ -234,17 +236,32 @@ Rcpp::DataFrame odbc_result::fetch(int n_max) {
   }
 }
 
-void odbc_result::unbind_if_needed() {
-  bool found_unbound = false;
+void odbc_result::unbind_if_needed(nanodbc::result& r, short ncols) {
+  // nanodbc binds driver-specific types such as SQL_SS_XML to a fixed
+  // 128-byte text buffer. Read these with SQLGetData before any truncation
+  // can occur. Ordinary character columns have buffers sized by the driver.
+  short first_unbound = ncols;
+  for (short i = 0; i < ncols; ++i) {
+    if (r.is_bound(i)) {
+      if (r.column_c_datatype(i) != SQL_C_WCHAR)
+        continue;
+      const auto type = r.column_datatype(i);
+      if (type == SQL_CHAR || type == SQL_VARCHAR ||
+          type == SQL_WCHAR || type == SQL_WVARCHAR)
+        continue;
+      r.unbind(i);
+    }
+    if (first_unbound == ncols)
+      first_unbound = i;
+  }
 
-  if (c_->get_data_any_order())
+  // Some drivers require every column after the first unbound column
+  // to be read with SQLGetData as well.
+  if (first_unbound >= ncols - 1 || c_->get_data_any_order())
     return;
   try {
-    for (short i = 0; i < num_columns_; ++i) {
-      found_unbound = found_unbound || !r_->is_bound(i);
-      if (found_unbound) {
-        r_->unbind(i);
-      }
+    for (short i = first_unbound + 1; i < ncols; ++i) {
+      r.unbind(i);
     }
   } catch (const nanodbc::database_error& e) {
     raise_warning("Was unable to unbind some nanodbc buffers");
@@ -565,14 +582,10 @@ void odbc_result::bind_df(
   return;
 }
 
-std::vector<std::string> odbc_result::column_names(nanodbc::result const& r) {
-  std::vector<std::string> names;
-  names.reserve(num_columns_);
+Rcpp::CharacterVector odbc_result::column_names() const {
+  Rcpp::CharacterVector names(num_columns_);
   for (short i = 0; i < num_columns_; ++i) {
-    nanodbc::string_type name = r.column_name(i);
-    // Similar to the handling of string fields,
-    // convert to UTF-8 before returning to user
-    names.push_back(from_nanodbc_string(name));
+    SET_STRING_ELT(names, i, utils::to_r_string(r_->column_name(i)));
   }
   return names;
 }
@@ -678,7 +691,7 @@ double odbc_result::as_double(nanodbc::date const& dt) {
 }
 
 Rcpp::List odbc_result::create_dataframe(
-    std::vector<r_type> types, std::vector<std::string> names, int n) {
+    const std::vector<r_type>& types, const Rcpp::CharacterVector& names, int n) {
   int num_cols = types.size();
   Rcpp::List out(num_cols);
   out.attr("names") = names;
@@ -885,6 +898,7 @@ std::vector<r_type> odbc_result::column_types(nanodbc::result const& r) {
     case SQL_WCHAR:
     case SQL_WVARCHAR:
     case SQL_WLONGVARCHAR:
+    case SQL_SS_XML:
       // All character data is now retrieved through the Unicode ("W") API:
       // narrow CHAR/VARCHAR columns are bound as SQL_C_WCHAR in nanodbc's
       // auto_bind() exactly like NCHAR/NVARCHAR. There is no longer a distinct
@@ -915,7 +929,12 @@ bool odbc_result::nextResultSet(nanodbc::result& r) {
     // the number of columns.  This is
     // consistent with
     // https://dev.mysql.com/doc/c-api/8.0/en/c-api-prepared-call-statements.html
-    if (r.columns() && r.next()) {
+    const short ncols = r.columns();
+    if (!ncols)
+      continue;
+    // SQLMoreResults creates a new set of column bindings.
+    unbind_if_needed(r, ncols);
+    if (r.next()) {
       return true;
     }
   };
@@ -928,10 +947,11 @@ Rcpp::List odbc_result::result_to_dataframe(nanodbc::result& r, int n_max) {
 
   int n = (n_max < 0) ? 100 : n_max;
 
-  Rcpp::List out = create_dataframe(types, column_names(r), n);
+  Rcpp::List out = create_dataframe(types, column_names(), n);
   int row = 0;
 
   if (rows_fetched_ == 0 && n > 0) {
+    unbind_if_needed(r, num_columns_);
     complete_ = !r.next() && !nextResultSet(r);
   }
 
@@ -1053,8 +1073,7 @@ void odbc_result::assign_string(
     if (value.is_null(column)) {
       res = NA_STRING;
     } else {
-      std::string str = from_nanodbc_string(raw);
-      res = Rf_mkCharCE(str.c_str(), CE_UTF8);
+      res = utils::to_r_string(raw);
     }
   }
   SET_STRING_ELT(out[column], row, res);
