@@ -4,6 +4,23 @@
 
 namespace odbc {
 
+namespace {
+
+bool is_msodbcsql(const nanodbc::connection& conn) {
+  try {
+    auto driver = utils::from_nanodbc_string(
+        conn.get_info<nanodbc::string_type>(SQL_DRIVER_NAME));
+    return driver.find("msodbcsql") != std::string::npos &&
+        utils::from_nanodbc_string(
+            conn.get_info<nanodbc::string_type>(SQL_DBMS_NAME)) ==
+            "Microsoft SQL Server";
+  } catch (const nanodbc::database_error&) {
+    return false;
+  }
+}
+
+} // namespace
+
 void odbc_connection::cancel_current_result() {
   if (current_result_ == nullptr) {
     return;
@@ -39,12 +56,13 @@ odbc_connection::odbc_connection(
     : current_result_(nullptr),
       timezone_out_str_(timezone_out),
       bigint_mapping_(bigint_mapping),
-      output_encoder_(nullptr),
-      column_name_encoder_(nullptr),
       interruptible_execution_(interruptible_execution) {
 
-  output_encoder_ = std::make_shared<Iconv>(encoding, "UTF-8");
-  column_name_encoder_ = std::make_shared<Iconv>(name_encoding, "UTF-8");
+  // `encoding` and `name_encoding` are accepted for backwards compatibility
+  // but ignored: character data is always exchanged with the database via the
+  // Unicode ("W") ODBC API and handed to R as UTF-8.
+  (void)encoding;
+  (void)name_encoding;
   if (!cctz::load_time_zone(timezone, &timezone_)) {
     Rcpp::stop("Error loading time zone (%s)", timezone);
   }
@@ -60,9 +78,11 @@ odbc_connection::odbc_connection(
     std::list< std::shared_ptr< void > > buffer_context;
     utils::prepare_connection_attributes(
         timeout, r_attributes, attributes, buffer_context );
-    c_ = std::make_shared<nanodbc::connection>(connection_string, attributes);
+    c_ = std::make_shared<nanodbc::connection>(
+        utils::to_nanodbc_string(connection_string), attributes);
+    msodbcsql_ = is_msodbcsql(*c_);
   } catch (const nanodbc::database_error& e) {
-    utils::raise_error(odbc_error(e, "", *output_encoder_));
+    utils::raise_error(odbc_error(e, ""));
   }
 }
 
@@ -105,32 +125,15 @@ bool odbc_connection::supports_transactions() const {
 }
 
 bool odbc_connection::get_data_any_order() const {
-  try {
-    /* In a perfect world, we would use SQL_GETDATA_EXTENSIONS to
-     * determine this.  However, some drivers incorrectly report these
-     * extensions - for example FreeTDS supports out-of-order retrieval
-     * via SQLGetData, but reports otherwise.  Therefore, at this time we
-     * use empirical findings - we know this to be the case for the Microsoft
-     * driver for SQL Server.
-     */
-    std::string dbms = c_->get_info<std::string>(SQL_DBMS_NAME);
-    std::string driver = c_->get_info<std::string>(SQL_DRIVER_NAME);
-    if (dbms == "Microsoft SQL Server" &&
-		    driver.find("msodbcsql") != std::string::npos) {
-      return false;
-    }
-    return true;
-  } catch (const nanodbc::database_error& e) {
-    return true;
-  }
+  // Some drivers (e.g. FreeTDS) incorrectly report SQL_GETDATA_EXTENSIONS.
+  // The Microsoft driver requires SQLGetData calls in column order.
+  return !msodbcsql_;
 }
 
 cctz::time_zone odbc_connection::timezone() const { return timezone_; }
 std::string odbc_connection::timezone_out_str() const {
   return timezone_out_str_;
 }
-const std::shared_ptr<Iconv> odbc_connection::output_encoder() const { return output_encoder_; }
-const std::shared_ptr<Iconv> odbc_connection::column_name_encoder() const { return column_name_encoder_; }
 
 bigint_map_t odbc_connection::get_bigint_mapping() const {
   return bigint_mapping_;

@@ -3,19 +3,46 @@
 #include "nanodbc.h"
 #include "odbc_types.h"
 #include "r_types.h"
+#include "utils.h"
 
 using namespace odbc;
 
+namespace {
+
+// R strings can be marked as Latin-1 even when the native locale is UTF-8.
+nanodbc::string_type catalog_string(SEXP value) {
+  if (value == R_NilValue)
+    return {};
+  if (TYPEOF(value) != STRSXP || Rf_xlength(value) != 1)
+    Rcpp::stop("Expected a single string for a catalog search pattern.");
+  return utils::to_nanodbc_string(Rf_translateCharUTF8(STRING_ELT(value, 0)));
+}
+
+// Rcpp wraps std::string as native text. Preserve the UTF-8 encoding of
+// metadata returned by the driver, including results with zero rows.
+template <typename Strings>
+Rcpp::CharacterVector metadata_strings(const Strings& values) {
+  Rcpp::CharacterVector out(values.size());
+  R_xlen_t i = 0;
+  for (const auto& value : values) {
+    SET_STRING_ELT(out, i, utils::to_r_string(value));
+    ++i;
+  }
+  return out;
+}
+
+} // namespace
+
 // [[Rcpp::export]]
 Rcpp::DataFrame list_drivers_() {
-  std::vector<std::string> names;
-  std::vector<std::string> attributes;
-  std::vector<std::string> values;
+  std::vector<nanodbc::string_type> names;
+  std::vector<nanodbc::string_type> attributes;
+  std::vector<nanodbc::string_type> values;
   for (auto& driver : nanodbc::list_drivers()) {
     if (driver.attributes.size() == 0) {
       names.push_back(driver.name);
-      attributes.push_back("");
-      values.push_back("");
+      attributes.emplace_back();
+      values.emplace_back();
     } else {
       for (auto& attr : driver.attributes) {
         names.push_back(driver.name);
@@ -25,23 +52,23 @@ Rcpp::DataFrame list_drivers_() {
     }
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["name"] = names,
-      Rcpp::_["attribute"] = attributes,
-      Rcpp::_["value"] = values,
+      Rcpp::_["name"] = metadata_strings(names),
+      Rcpp::_["attribute"] = metadata_strings(attributes),
+      Rcpp::_["value"] = metadata_strings(values),
       Rcpp::_["stringsAsFactors"] = false);
 }
 
 // [[Rcpp::export]]
 Rcpp::DataFrame list_data_sources_() {
-  std::vector<std::string> names;
-  std::vector<std::string> descriptions;
+  std::vector<nanodbc::string_type> names;
+  std::vector<nanodbc::string_type> descriptions;
   for (auto& data_source : nanodbc::list_data_sources()) {
     names.push_back(data_source.name);
     descriptions.push_back(data_source.description);
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["name"] = names,
-      Rcpp::_["description"] = descriptions,
+      Rcpp::_["name"] = metadata_strings(names),
+      Rcpp::_["description"] = metadata_strings(descriptions),
       Rcpp::_["stringsAsFactors"] = false);
 }
 
@@ -69,9 +96,10 @@ connection_ptr odbc_connect(
           interruptible_execution)));
 }
 
-std::string get_info_or_empty(connection_ptr const& p, short type) {
+Rcpp::String get_info_or_empty(connection_ptr const& p, short type) {
   try {
-    return (*p)->connection()->get_info<std::string>(type);
+    return utils::to_r_string(
+        (*p)->connection()->get_info<nanodbc::string_type>(type));
   } catch (const nanodbc::database_error& c) {
     return "";
   }
@@ -154,17 +182,21 @@ Rcpp::DataFrame connection_sql_tables(
     SEXP table_name = R_NilValue,
     SEXP table_type = R_NilValue) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  nanodbc::catalog::tables tables = nanodbc::catalog::tables(c.find_tables(
-      table_name == R_NilValue ? nullptr : Rcpp::as<const char*>(table_name),
-      table_type == R_NilValue ? nullptr : Rcpp::as<const char*>(table_type),
-      schema_name == R_NilValue ? nullptr : Rcpp::as<const char*>(schema_name),
-      catalog_name == R_NilValue ? nullptr
-                                 : Rcpp::as<const char*>(catalog_name)));
-  std::vector<std::string> names;
-  std::vector<std::string> types;
-  std::vector<std::string> schemas;
-  std::vector<std::string> remarks;
-  std::vector<std::string> catalog;
+  // SQLTables and SQLColumns distinguish a null pointer from an empty pattern.
+  auto table_name_w = catalog_string(table_name);
+  auto table_type_w = catalog_string(table_type);
+  auto schema_name_w = catalog_string(schema_name);
+  auto catalog_name_w = catalog_string(catalog_name);
+  auto tables = c.find_tables(
+      table_name == R_NilValue ? nullptr : table_name_w.c_str(),
+      table_type == R_NilValue ? nullptr : table_type_w.c_str(),
+      schema_name == R_NilValue ? nullptr : schema_name_w.c_str(),
+      catalog_name == R_NilValue ? nullptr : catalog_name_w.c_str());
+  std::vector<nanodbc::string_type> names;
+  std::vector<nanodbc::string_type> types;
+  std::vector<nanodbc::string_type> schemas;
+  std::vector<nanodbc::string_type> remarks;
+  std::vector<nanodbc::string_type> catalog;
 
   while (tables.next()) {
     names.push_back(tables.table_name());
@@ -174,11 +206,11 @@ Rcpp::DataFrame connection_sql_tables(
     catalog.push_back(tables.table_catalog());
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["table_catalog"] = catalog,
-      Rcpp::_["table_schema"] = schemas,
-      Rcpp::_["table_name"] = names,
-      Rcpp::_["table_type"] = types,
-      Rcpp::_["table_remarks"] = remarks,
+      Rcpp::_["table_catalog"] = metadata_strings(catalog),
+      Rcpp::_["table_schema"] = metadata_strings(schemas),
+      Rcpp::_["table_name"] = metadata_strings(names),
+      Rcpp::_["table_type"] = metadata_strings(types),
+      Rcpp::_["table_remarks"] = metadata_strings(remarks),
       Rcpp::_["stringsAsFactors"] = false);
 }
 
@@ -189,18 +221,14 @@ Rcpp::DataFrame connection_sql_procedures(
     SEXP schema_name = R_NilValue,
     SEXP procedure_name = R_NilValue) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  // Empty string matches everything
-  nanodbc::catalog::procedures procedures = c.find_procedures(
-      procedure_name == R_NilValue ? std::string()
-                                   : Rcpp::as<std::string>(procedure_name),
-      schema_name == R_NilValue ? std::string()
-                                : Rcpp::as<std::string>(schema_name),
-      catalog_name == R_NilValue ? std::string()
-                                 : Rcpp::as<std::string>(catalog_name));
-  std::vector<std::string> catalog;
-  std::vector<std::string> schemas;
-  std::vector<std::string> names;
-  std::vector<std::string> remarks;
+  auto procedures = c.find_procedures(
+      catalog_string(procedure_name),
+      catalog_string(schema_name),
+      catalog_string(catalog_name));
+  std::vector<nanodbc::string_type> catalog;
+  std::vector<nanodbc::string_type> schemas;
+  std::vector<nanodbc::string_type> names;
+  std::vector<nanodbc::string_type> remarks;
   std::vector<short> types;
 
   while (procedures.next()) {
@@ -211,10 +239,10 @@ Rcpp::DataFrame connection_sql_procedures(
     types.push_back(procedures.procedure_type());
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["procedure_catalog"] = catalog,
-      Rcpp::_["procedure_schema"] = schemas,
-      Rcpp::_["procedure_name"] = names,
-      Rcpp::_["procedure_remarks"] = remarks,
+      Rcpp::_["procedure_catalog"] = metadata_strings(catalog),
+      Rcpp::_["procedure_schema"] = metadata_strings(schemas),
+      Rcpp::_["procedure_name"] = metadata_strings(names),
+      Rcpp::_["procedure_remarks"] = metadata_strings(remarks),
       Rcpp::_["procedure_type"] = types,
       Rcpp::_["stringsAsFactors"] = false);
 }
@@ -227,23 +255,18 @@ Rcpp::DataFrame connection_sql_procedure_columns(
     SEXP schema_name = R_NilValue,
     SEXP procedure_name = R_NilValue) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  // Empty string matches everything
-  nanodbc::catalog::procedure_columns cols = c.find_procedure_columns(
-      column_name == R_NilValue ? std::string()
-                                : Rcpp::as<std::string>(column_name),
-      procedure_name == R_NilValue ? std::string()
-                                   : Rcpp::as<std::string>(procedure_name),
-      schema_name == R_NilValue ? std::string()
-                                : Rcpp::as<std::string>(schema_name),
-      catalog_name == R_NilValue ? std::string()
-                                 : Rcpp::as<std::string>(catalog_name));
-  std::vector<std::string> catalog_names;
-  std::vector<std::string> schema_names;
-  std::vector<std::string> procedure_names;
-  std::vector<std::string> column_names;
+  auto cols = c.find_procedure_columns(
+      catalog_string(column_name),
+      catalog_string(procedure_name),
+      catalog_string(schema_name),
+      catalog_string(catalog_name));
+  std::vector<nanodbc::string_type> catalog_names;
+  std::vector<nanodbc::string_type> schema_names;
+  std::vector<nanodbc::string_type> procedure_names;
+  std::vector<nanodbc::string_type> column_names;
   std::vector<short> column_type;
   std::vector<short> data_type;
-  std::vector<std::string> type_name;
+  std::vector<nanodbc::string_type> type_name;
   std::vector<long> column_size;
   std::vector<short> decimal_digits;
   std::vector<short> nullable;
@@ -263,13 +286,13 @@ Rcpp::DataFrame connection_sql_procedure_columns(
     ordinal_position.push_back(cols.ordinal_position());
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["procedure_catalog"] = catalog_names,
-      Rcpp::_["procedure_schema"] = schema_names,
-      Rcpp::_["procedure_name"] = procedure_names,
-      Rcpp::_["column_name"] = column_names,
+      Rcpp::_["procedure_catalog"] = metadata_strings(catalog_names),
+      Rcpp::_["procedure_schema"] = metadata_strings(schema_names),
+      Rcpp::_["procedure_name"] = metadata_strings(procedure_names),
+      Rcpp::_["column_name"] = metadata_strings(column_names),
       Rcpp::_["column_type"] = column_type,
       Rcpp::_["data_type"] = data_type,
-      Rcpp::_["type_name"] = type_name,
+      Rcpp::_["type_name"] = metadata_strings(type_name),
       Rcpp::_["column_size"] = column_size,
       Rcpp::_["decimal_digits"] = decimal_digits,
       Rcpp::_["nullable"] = nullable,
@@ -278,45 +301,21 @@ Rcpp::DataFrame connection_sql_procedure_columns(
 }
 
 // [[Rcpp::export]]
-Rcpp::StringVector connection_sql_catalogs(
-    connection_ptr const& p ) {
+Rcpp::StringVector connection_sql_catalogs(connection_ptr const& p) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  auto res = c.list_catalogs();
-  Rcpp::StringVector ret;
-  for ( const auto& val : res )
-  {
-    ret.push_back( val );
-  }
-
-  return ret;
+  return metadata_strings(c.list_catalogs());
 }
 
 // [[Rcpp::export]]
-Rcpp::StringVector connection_sql_schemas(
-    connection_ptr const& p ) {
+Rcpp::StringVector connection_sql_schemas(connection_ptr const& p) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  auto res = c.list_schemas();
-  Rcpp::StringVector ret;
-  for ( const auto& val : res )
-  {
-    ret.push_back( val );
-  }
-
-  return ret;
+  return metadata_strings(c.list_schemas());
 }
 
 // [[Rcpp::export]]
-Rcpp::StringVector connection_sql_table_types(
-    connection_ptr const& p ) {
+Rcpp::StringVector connection_sql_table_types(connection_ptr const& p) {
   auto c = nanodbc::catalog(*(*p)->connection());
-  auto res = c.list_table_types();
-  Rcpp::StringVector ret;
-  for ( const auto& val : res )
-  {
-    ret.push_back( val );
-  }
-
-  return ret;
+  return metadata_strings(c.list_table_types());
 }
 
 // "%" is a wildcard for all possible values
@@ -328,26 +327,29 @@ Rcpp::DataFrame connection_sql_columns(
     SEXP schema_name = R_NilValue,
     SEXP table_name = R_NilValue) {
   auto c = nanodbc::catalog(*(*p)->connection());
+  auto column_name_w = catalog_string(column_name);
+  auto table_name_w = catalog_string(table_name);
+  auto schema_name_w = catalog_string(schema_name);
+  auto catalog_name_w = catalog_string(catalog_name);
   auto tables = c.find_columns(
-      column_name == R_NilValue ? nullptr : Rcpp::as<const char*>(column_name),
-      table_name == R_NilValue ? nullptr : Rcpp::as<const char*>(table_name),
-      schema_name == R_NilValue ? nullptr : Rcpp::as<const char*>(schema_name),
-      catalog_name == R_NilValue ? nullptr
-                                 : Rcpp::as<const char*>(catalog_name));
+      column_name == R_NilValue ? nullptr : column_name_w.c_str(),
+      table_name == R_NilValue ? nullptr : table_name_w.c_str(),
+      schema_name == R_NilValue ? nullptr : schema_name_w.c_str(),
+      catalog_name == R_NilValue ? nullptr : catalog_name_w.c_str());
 
-  std::vector<std::string> column_names;
-  std::vector<std::string> table_names;
-  std::vector<std::string> schema_names;
-  std::vector<std::string> catalog_names;
+  std::vector<nanodbc::string_type> column_names;
+  std::vector<nanodbc::string_type> table_names;
+  std::vector<nanodbc::string_type> schema_names;
+  std::vector<nanodbc::string_type> catalog_names;
   std::vector<short> data_type;
-  std::vector<std::string> type_name;
+  std::vector<nanodbc::string_type> type_name;
   std::vector<long> column_size;
   std::vector<long> buffer_length;
   std::vector<short> decimal_digits;
   std::vector<short> numeric_precision_radix;
   std::vector<bool> nullable;
-  std::vector<std::string> remarks;
-  std::vector<std::string> column_default;
+  std::vector<nanodbc::string_type> remarks;
+  std::vector<nanodbc::string_type> column_default;
   std::vector<short> sql_data_type;
   std::vector<short> sql_datetime_subtype;
   std::vector<long> char_octet_length;
@@ -373,18 +375,18 @@ Rcpp::DataFrame connection_sql_columns(
     ordinal_position.push_back(tables.ordinal_position());
   }
   return Rcpp::DataFrame::create(
-      Rcpp::_["name"] = column_names,
-      Rcpp::_["field.type"] = type_name,
-      Rcpp::_["table_name"] = table_names,
-      Rcpp::_["schema_name"] = schema_names,
-      Rcpp::_["catalog_name"] = catalog_names,
+      Rcpp::_["name"] = metadata_strings(column_names),
+      Rcpp::_["field.type"] = metadata_strings(type_name),
+      Rcpp::_["table_name"] = metadata_strings(table_names),
+      Rcpp::_["schema_name"] = metadata_strings(schema_names),
+      Rcpp::_["catalog_name"] = metadata_strings(catalog_names),
       Rcpp::_["data_type"] = data_type,
       Rcpp::_["column_size"] = column_size,
       Rcpp::_["buffer_length"] = buffer_length,
       Rcpp::_["decimal_digits"] = decimal_digits,
       Rcpp::_["numeric_precision_radix"] = numeric_precision_radix,
-      Rcpp::_["remarks"] = remarks,
-      Rcpp::_["column_default"] = column_default,
+      Rcpp::_["remarks"] = metadata_strings(remarks),
+      Rcpp::_["column_default"] = metadata_strings(column_default),
       Rcpp::_["sql_data_type"] = sql_data_type,
       Rcpp::_["sql_datetime_subtype"] = sql_datetime_subtype,
       Rcpp::_["char_octet_length"] = char_octet_length,

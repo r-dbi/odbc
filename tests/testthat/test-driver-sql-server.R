@@ -184,6 +184,37 @@ test_that("can enumerate stored procedure parameters", {
   expect_match(flds$type[flds$name == "@y"], "(inout)", fixed = TRUE)
 })
 
+test_that("procedure and parameter names support Latin-1 search patterns", {
+  con <- test_con("SQLSERVER")
+  proc <- "odbcGr\u00fcn"
+  param <- "@gr\u00f6sse"
+  dbExecute(
+    con,
+    paste0(
+      "CREATE PROCEDURE dbo.[",
+      proc,
+      "] ",
+      param,
+      " int AS SELECT ",
+      param
+    )
+  )
+  on.exit(dbExecute(con, paste0("DROP PROCEDURE dbo.[", proc, "]")))
+
+  pattern <- iconv(paste0(proc, "%"), "UTF-8", "latin1")
+  procs <- odbcConnectionProcedures(con, pattern, schema_name = "dbo")
+  expect_in(proc, procs$procedure_name)
+
+  params <- odbcConnectionProcedureColumns(
+    con,
+    iconv(proc, "UTF-8", "latin1"),
+    schema_name = "dbo",
+    column_name = iconv(param, "UTF-8", "latin1")
+  )
+  expect_identical(params$column_name, param)
+  expect_identical(Encoding(params$column_name), "UTF-8")
+})
+
 test_that("functions are listed separately from stored procedures", {
   con <- test_con("SQLSERVER")
   proc <- "odbc_kind_proc"
@@ -303,6 +334,44 @@ test_that("blobs can be retrieved out of order", {
   expect_equal(received2, values)
 })
 
+test_that("XML is read in full, including NULLs and following columns", {
+  con <- test_con("SQLSERVER")
+  res <- dbGetQuery(
+    con,
+    paste(
+      "SELECT CAST(doc AS XML) AS doc, id FROM (VALUES",
+      "(1, N'<x>' + REPLICATE(N'a', 73) + N'</x>'),",
+      "(2, N'<x>' + REPLICATE(N'\u00fc', 1200) + N'</x>'),",
+      "(3, NULL)) AS t(id, doc) ORDER BY id"
+    )
+  )
+  expect_identical(
+    res$doc,
+    c(
+      paste0("<x>", strrep("a", 73), "</x>"),
+      paste0("<x>", strrep("\u00fc", 1200), "</x>"),
+      NA_character_
+    )
+  )
+  expect_identical(res$id, 1:3)
+})
+
+test_that("XML is read in full after advancing to the next result set", {
+  con <- test_con("SQLSERVER")
+  res <- dbSendQuery(
+    con,
+    paste(
+      "SELECT CAST(N'<x>first</x>' AS XML) AS doc;",
+      "SELECT CAST(N'<x>' + REPLICATE(N'b', 1100) + N'</x>' AS XML) AS doc"
+    ),
+    immediate = TRUE
+  )
+  on.exit(dbClearResult(res))
+
+  expect_identical(dbFetch(res, n = 1)$doc, "<x>first</x>")
+  expect_identical(dbFetch(res)$doc, paste0("<x>", strrep("b", 1100), "</x>"))
+})
+
 test_that("can bind NA values", {
   con <- test_con("SQLSERVER")
   # With SELECT ing with the OEM SQL Server driver, everything
@@ -321,6 +390,28 @@ test_that("can bind NA values", {
   received <- DBI::dbReadTable(con, tbl)
   expect_equal(values[-6], received[-6])
   expect_equal(as.double(values[[6]]), as.double(received[[6]]))
+})
+
+test_that("dbBind preserves mixed encodings, empty strings and NULLs across batches", {
+  con <- test_con("SQLSERVER")
+  dbExecute(con, "CREATE TABLE dbo.odbc_bound_text (id int, txt nvarchar(200))")
+  on.exit(dbExecute(con, "DROP TABLE dbo.odbc_bound_text"))
+
+  values <- c(
+    iconv("M\u00fcller", "UTF-8", "latin1"),
+    NA_character_,
+    "",
+    "\u6771\u4eac",
+    strrep("\U0001f415", 50)
+  )
+  rs <- dbSendStatement(con, "INSERT INTO dbo.odbc_bound_text VALUES (?, ?)")
+  tryCatch(
+    dbBind(rs, list(seq_along(values), values), batch_rows = 2),
+    finally = dbClearResult(rs)
+  )
+
+  res <- dbGetQuery(con, "SELECT txt FROM dbo.odbc_bound_text ORDER BY id")
+  expect_identical(res$txt, enc2utf8(values))
 })
 
 test_that("can parse SQL server identifiers", {
@@ -442,14 +533,131 @@ test_that("dates should always be interpreted in the system time zone (#398)", {
   expect_equal(res[[1]], as.Date("2019-01-01"))
 })
 
+test_that("table and column filters respect Latin-1 input", {
+  con <- test_con("SQLSERVER")
+  table <- "odbcM\u00fcller"
+  column <- "Gr\u00f6sse"
+  dbExecute(con, paste0("CREATE TABLE dbo.[", table, "] ([", column, "] int)"))
+  on.exit(dbExecute(con, paste0("DROP TABLE dbo.[", table, "]")))
+
+  pattern <- iconv(table, "UTF-8", "latin1")
+  expect_identical(dbExistsTable(con, pattern, schema_name = "dbo"), TRUE)
+  tables <- odbcConnectionTables(con, pattern, schema_name = "dbo")
+  expect_identical(tables$table_name, table)
+  expect_identical(Encoding(tables$table_name), "UTF-8")
+
+  cols <- odbcConnectionColumns(
+    con,
+    pattern,
+    schema_name = "dbo",
+    column_name = iconv(column, "UTF-8", "latin1")
+  )
+  expect_identical(cols$name, column)
+  expect_identical(Encoding(cols$name), "UTF-8")
+})
+
+test_that("dbColumnInfo and dbFetch mark non-ASCII names as UTF-8", {
+  con <- test_con("SQLSERVER")
+  expected <- c("M\u00fcller", "\u6771\u4eac")
+  res <- dbSendQuery(con, "SELECT 1 AS [M\u00fcller], 2 AS [\u6771\u4eac]")
+  on.exit(dbClearResult(res))
+
+  info <- dbColumnInfo(res)$name
+  expect_identical(info, expected)
+  expect_identical(Encoding(info), c("UTF-8", "UTF-8"))
+  expect_identical(names(dbFetch(res, n = 0)), expected)
+  cols <- names(dbFetch(res))
+  expect_identical(cols, expected)
+  expect_identical(Encoding(cols), c("UTF-8", "UTF-8"))
+})
+
 test_that("UTF in VARCHAR is not truncated", {
   con <- test_con("SQLSERVER")
-  value <- "grün"
-  res <- dbGetQuery(
-    con,
-    paste0("SELECT '", value, "' AS colone")
+  values <- c("gr\u00FCn", "100\u20ac")
+  for (value in values) {
+    res <- dbGetQuery(
+      con,
+      paste0("SELECT '", value, "' AS colone")
+    )
+    expect_equal(value, res[[1]])
+  }
+})
+
+test_that("UTF in NVARCHAR is not truncated", {
+  con <- test_con("SQLSERVER")
+  values <- c("gr\u00F8nn", "\u00C5lesund", "\U1F415")
+  for (value in values) {
+    res <- dbGetQuery(
+      con,
+      paste0("SELECT N'", value, "' AS colone")
+    )
+    expect_equal(value, res[[1]])
+  }
+})
+
+test_that("VARCHAR and NVARCHAR handle special characters correctly", {
+  con <- test_con("SQLSERVER")
+
+  df <- data.frame(
+    varchar_col = "\u20ac", # €
+    nvarchar_col = "\u00c5", # Å
+    emoji_col = "\U1F415", # 🐕
+    stringsAsFactors = FALSE
   )
-  expect_equal(value, res[[1]])
+
+  tbl <- local_table(
+    con,
+    "test_varchar_nvarchar_special",
+    df,
+    field.types = c(
+      varchar_col = "VARCHAR(10)",
+      nvarchar_col = "NVARCHAR(10)",
+      emoji_col = "NVARCHAR(10)"
+    )
+  )
+  res <- DBI::dbReadTable(con, tbl)
+  expect_equal(res$varchar_col, df$varchar_col)
+  expect_equal(res$nvarchar_col, df$nvarchar_col)
+  expect_equal(res$emoji_col, df$emoji_col)
+})
+
+# Same test but use dbExecute and dbGetQuery to verify that the special characters are handled correctly in both cases.
+test_that("VARCHAR and NVARCHAR handle special characters correctly with dbExecute and dbGetQuery", {
+  con <- test_con("SQLSERVER")
+
+  df <- data.frame(
+    varchar_col = character(),
+    nvarchar_col = character(),
+    emoji_col = character(),
+    stringsAsFactors = FALSE
+  )
+
+  tbl <- local_table(
+    con,
+    "test_varchar_nvarchar_special_execute",
+    df,
+    field.types = c(
+      varchar_col = "VARCHAR(10)",
+      nvarchar_col = "NVARCHAR(10)",
+      emoji_col = "NVARCHAR(10)"
+    )
+  )
+
+  # Use dbExecute to insert data into the table
+  dbExecute(
+    con,
+    paste(
+      "INSERT INTO",
+      tbl,
+      "(varchar_col, nvarchar_col, emoji_col) VALUES (N'\u20ac', N'\u00c5', N'\U1F415')"
+    )
+  )
+
+  # Use dbGetQuery to retrieve data from the table
+  res <- dbGetQuery(con, paste0("SELECT * FROM ", tbl))
+  expect_equal(res$varchar_col, '\u20ac')
+  expect_equal(res$nvarchar_col, '\u00c5')
+  expect_equal(res$emoji_col, '\U1F415')
 })
 
 test_that("Zero-row-fetch does not move cursor", {
@@ -560,58 +768,65 @@ test_that("can create / write to temp table", {
   ))
 })
 
-test_that("independent encoding of column entries and names (#834)", {
-  skip_on_os("windows")
-  # PRO Driver does not present "AutoTranslate" option.
-  # Cursory investigation seems to indicate behavior is equivalent
-  # to AutoTranslate being set to "yes" ( character data is returned
-  # as UTF encoded, rather than in the code page corresponding to the
-  # collation ).
+test_that("varchar and column names round-trip as UTF-8 (#834)", {
+  # The Pro driver does not support AutoTranslate.
   skip_if(Sys.getenv("ODBC_DRIVERS_VINTAGE") != "OEM")
-  rawVal1 <- as.raw(c(0x72, 0xc3, 0xa6, 0x76, 0x65, 0x6e))
-  rawVal2 <- as.raw(c(0xc3, 0xa5, 0x6c, 0x65, 0x6e, 0x73))
-  rawVal3 <- as.raw(c(0xc3, 0xb8, 0x72, 0x72, 0x65, 0x64))
-  rawCol <- as.raw(c(0x62, 0xc3, 0xb8, 0x76, 0x73))
+
   df <- data.frame(
-    var_char_col = c(
-      'kanin',
-      rawToChar(rawVal1),
-      rawToChar(rawVal2),
-      rawToChar(rawVal3)
-    ),
+    var_char_col = c("kanin", "r\u00e6ven", "\u00e5lens", "\u00f8rred"),
     col = 1
   )
-  colnames(df)[2] <- rawToChar(rawCol)
-  conn <- test_con("SQLSERVER", encoding = "latin1", AutoTranslate = "no")
-  on.exit({
-    dbExecute(
-      conn,
-      "DROP TABLE deleteme_Danish_Norwegian_CI_AS.testschema.deleteme"
-    )
-    dbExecute(conn, "DROP SCHEMA IF EXISTS testschema")
-    dbExecute(conn, "USE tempdb")
-    dbExecute(conn, "DROP DATABASE IF EXISTS deleteme_Danish_Norwegian_CI_AS")
-  })
-  DBI::dbExecute(
+  names(df)[2] <- "b\u00f8vs"
+
+  conn <- test_con("SQLSERVER")
+  withr::defer(dbDisconnect(conn))
+  dbExecute(
     conn,
     "CREATE DATABASE deleteme_Danish_Norwegian_CI_AS COLLATE Danish_Norwegian_CI_AS"
   )
-  DBI::dbExecute(conn, "USE deleteme_Danish_Norwegian_CI_AS")
-  DBI::dbExecute(conn, "CREATE SCHEMA testschema")
-  tbl_id <- DBI::Id(
-    catalog = "deleteme_Danish_Norwegian_CI_AS",
-    schema = "testschema",
-    name = "deleteme"
-  )
-  DBI::dbWriteTable(
-    conn,
-    name = tbl_id,
-    df,
-    field.types = c('var_char_col' = 'varchar(5)'),
-    overwrite = TRUE
-  )
-  res <- DBI::dbReadTable(conn, tbl_id)
-  expect_identical(df, res)
+  withr::defer({
+    dbExecute(conn, "USE tempdb")
+    dbExecute(conn, "DROP DATABASE deleteme_Danish_Norwegian_CI_AS")
+  })
+  dbExecute(conn, "USE deleteme_Danish_Norwegian_CI_AS")
+  dbExecute(conn, "CREATE SCHEMA testschema")
+
+  check_roundtrip <- function(con, table) {
+    id <- DBI::Id(
+      catalog = "deleteme_Danish_Norwegian_CI_AS",
+      schema = "testschema",
+      table = table
+    )
+    dbWriteTable(con, id, df, field.types = c(var_char_col = "varchar(5)"))
+    expect_identical(dbReadTable(con, id), df)
+
+    # DBI's default make.names() converts names to the native encoding.
+    res <- dbReadTable(con, id, check.names = FALSE)
+    expect_identical(Encoding(names(res)[2]), "UTF-8")
+    expect_identical(Encoding(res$var_char_col[-1]), rep("UTF-8", 3))
+
+    # Also exercise SQLDescribeParam without dbWriteTable()'s column metadata.
+    # Convert on the server to check which characters were actually stored.
+    name <- dbQuoteIdentifier(con, id)
+    dbExecute(
+      con,
+      paste("INSERT INTO", name, "VALUES (?, 2)"),
+      params = list("r\u00e6ven")
+    )
+    sql <- paste(
+      "SELECT CAST(var_char_col AS nvarchar(5)) FROM",
+      name,
+      "WHERE [b\u00f8vs] = 2"
+    )
+    expect_identical(dbGetQuery(con, sql)[[1]], "r\u00e6ven")
+  }
+
+  check_roundtrip(conn, "defaults")
+
+  legacy <- test_con("SQLSERVER", encoding = "latin1", AutoTranslate = "no")
+  withr::defer(dbDisconnect(legacy))
+  dbExecute(legacy, "USE deleteme_Danish_Norwegian_CI_AS")
+  check_roundtrip(legacy, "legacy")
 })
 
 test_that("DATETIME2 precision (#790)", {

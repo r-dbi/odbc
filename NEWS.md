@@ -1,5 +1,13 @@
 # odbc (development version)
 
+## Breaking changes
+
+* `dbConnect()` now uses the Unicode ODBC API and ignores the deprecated `encoding` and `name_encoding` arguments. Some databases require switching to a Unicode driver, such as PostgreSQL Unicode (#944, #1018).
+
+## Bug fixes and minor improvements
+
+* Character data and column names are returned to R as UTF-8. Queries and bound parameters support non-ASCII characters on Windows (#945, #1018).
+
 * The RStudio/Posit Connections Pane now lists stored procedures and functions
   alongside tables and views, enumerated via the ODBC `SQLProcedures` call,
   each with its own icon.

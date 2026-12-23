@@ -2,8 +2,10 @@
 #include "integer64.h"
 #include "cctz/time_zone.h"
 #include "utils.h"
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <type_traits>
 
 #if R_VERSION < R_Version(4, 5, 0)
 #define Rf_isDataFrame(x) Rf_isFrame(x)
@@ -15,6 +17,9 @@
 #ifndef SQL_DB2_XML
 #define SQL_DB2_XML (-370)
 #endif
+#ifndef SQL_SS_XML
+#define SQL_SS_XML (-152)
+#endif
 #ifndef SQL_SS_TIMESTAMPOFFSET
 #define SQL_SS_TIMESTAMPOFFSET (-155)
 #endif
@@ -24,6 +29,8 @@ using odbc::utils::run_interruptible;
 using odbc::utils::raise_message;
 using odbc::utils::raise_warning;
 using odbc::utils::raise_error;
+using odbc::utils::to_nanodbc_string;
+using odbc::utils::from_nanodbc_string;
 odbc_result::odbc_result(
     std::shared_ptr<odbc_connection> c, std::string sql, bool immediate)
     : c_(c),
@@ -32,9 +39,7 @@ odbc_result::odbc_result(
       num_columns_(0),
       complete_(0),
       bound_(false),
-      immediate_(immediate),
-      output_encoder_(c->output_encoder()),
-      column_name_encoder_(c->column_name_encoder()) {
+      immediate_(immediate) {
 
   c_->cancel_current_result();
 
@@ -73,11 +78,12 @@ void odbc_result::execute() {
   try {
     c_->set_current_result(this);
     s_ = std::make_shared<nanodbc::statement>();
-    if (!this->immediate_) s_->prepare(*c_->connection(), sql_);
+    nanodbc::string_type sql_w = utils::to_nanodbc_string(sql_);
+    if (!this->immediate_) s_->prepare(*c_->connection(), sql_w);
     if (this->immediate_ || (s_->parameters() == 0)) {
       bound_ = true;
       r_ = std::make_shared<nanodbc::result>(
-          this->immediate_ ? s_->execute_direct(*c_->connection(), sql_) :
+          this->immediate_ ? s_->execute_direct(*c_->connection(), sql_w) :
           s_->execute());
       num_columns_ = r_->columns();
     }
@@ -87,13 +93,13 @@ void odbc_result::execute() {
       // that we have encountered an error using an exception.
       // Main thread will do resource cleanup, and
       // raise the formatted [R] error.
-      throw odbc_error(e, sql_, *output_encoder_);
+      throw odbc_error(e, sql_);
     } else {
       // Executing on the main thread.  Raise the
       // formatted [R] errpr ourselves, and
       // do resource cleanup.
       c_->set_current_result(nullptr);
-      raise_error(odbc_error(e, sql_, *output_encoder_));
+      raise_error(odbc_error(e, sql_));
     }
   } catch (...) {
     if (!c_->interruptible_execution_) {
@@ -139,7 +145,7 @@ void odbc_result::bind_columns(
     break;
   case ustring_t:
   case string_t:
-    bind_string(obj, data, column, start, size, buffers);
+    bind_string(obj, data, column, start, size);
     break;
   case raw_t:
     bind_raw(obj, data, column, start, size, buffers);
@@ -172,6 +178,25 @@ void odbc_result::describe_parameters(Rcpp::List const& x) {
       Rcpp::as<std::vector<short>>(type),
       Rcpp::as<std::vector<unsigned long>>(size),
       Rcpp::as<std::vector<short>>(scale));
+}
+
+// With AutoTranslate=no, even SQL_C_WCHAR input can be converted to client
+// bytes for a narrow SQL parameter. Let SQL Server perform the conversion
+// using the target column's collation instead (#834).
+static void use_unicode_parameter(nanodbc::statement& stmt, short column) {
+  unsigned long size = 0;
+  try {
+    auto type = stmt.parameter_type(column);
+    if (type != SQL_CHAR && type != SQL_VARCHAR && type != SQL_LONGVARCHAR)
+      return;
+    size = stmt.parameter_size(column);
+  } catch (const nanodbc::database_error&) {
+    // SQLDescribeParam can fail, e.g. for temporary tables. Use nvarchar(max)
+    // instead of nanodbc's narrow fallback in that case.
+  }
+  // SQL Server limits nvarchar(n) to 4000 UTF-16 code units. Zero means MAX.
+  stmt.describe_parameters(
+      {column}, {SQL_WVARCHAR}, {size > 4000 ? 0UL : size}, {0});
 }
 
 void odbc_result::bind_list(
@@ -224,7 +249,6 @@ Rcpp::DataFrame odbc_result::fetch(int n_max) {
   if (num_columns_ == 0) {
     return Rcpp::DataFrame();
   }
-  unbind_if_needed();
   try {
     return result_to_dataframe(*r_, n_max);
   } catch (...) {
@@ -233,17 +257,32 @@ Rcpp::DataFrame odbc_result::fetch(int n_max) {
   }
 }
 
-void odbc_result::unbind_if_needed() {
-  bool found_unbound = false;
+void odbc_result::unbind_if_needed(nanodbc::result& r, short ncols) {
+  // nanodbc binds driver-specific types such as SQL_SS_XML to a fixed
+  // 128-byte text buffer. Read these with SQLGetData before any truncation
+  // can occur. Ordinary character columns have buffers sized by the driver.
+  short first_unbound = ncols;
+  for (short i = 0; i < ncols; ++i) {
+    if (r.is_bound(i)) {
+      if (r.column_c_datatype(i) != SQL_C_WCHAR)
+        continue;
+      const auto type = r.column_datatype(i);
+      if (type == SQL_CHAR || type == SQL_VARCHAR ||
+          type == SQL_WCHAR || type == SQL_WVARCHAR)
+        continue;
+      r.unbind(i);
+    }
+    if (first_unbound == ncols)
+      first_unbound = i;
+  }
 
-  if (c_->get_data_any_order())
+  // Some drivers require every column after the first unbound column
+  // to be read with SQLGetData as well.
+  if (first_unbound >= ncols - 1 || c_->get_data_any_order())
     return;
   try {
-    for (short i = 0; i < num_columns_; ++i) {
-      found_unbound = found_unbound || !r_->is_bound(i);
-      if (found_unbound) {
-        r_->unbind(i);
-      }
+    for (short i = first_unbound + 1; i < ncols; ++i) {
+      r.unbind(i);
     }
   } catch (const nanodbc::database_error& e) {
     raise_warning("Was unable to unbind some nanodbc buffers");
@@ -277,7 +316,6 @@ odbc_result::~odbc_result() {
 }
 
 void odbc_result::clear_buffers() {
-  buffers_.strings_.clear();
   buffers_.raws_.clear();
   buffers_.times_.clear();
   buffers_.timestamps_.clear();
@@ -362,21 +400,32 @@ void odbc_result::bind_string(
     Rcpp::List const& data,
     short column,
     size_t start,
-    size_t size,
-    param_data& buffers) {
-  buffers.nulls_[column] = std::vector<uint8_t>(size, false);
-  buffers.strings_[column].reserve(size);
+    size_t size) {
+  SEXP values = data[column];
+  std::vector<nanodbc::string_type> strings;
+  strings.reserve(size);
+  auto nulls = std::make_unique<bool[]>(size);
+  // Keep the declared types for ASCII parameters and table-valued columns.
+  bool check_encoding =
+      c_->msodbcsql_ && std::is_same<T, nanodbc::statement>::value;
   for (size_t i = 0; i < size; ++i) {
-    auto value = STRING_ELT(data[column], start + i);
+    SEXP value = STRING_ELT(values, start + i);
     if (value == NA_STRING) {
-      buffers.nulls_[column][i] = true;
+      nulls[i] = true;
+      strings.emplace_back();
+    } else {
+      strings.push_back(to_nanodbc_string(Rf_translateCharUTF8(value)));
+      const auto& text = strings.back();
+      if (check_encoding && std::any_of(text.begin(), text.end(),
+              [](nanodbc::wide_char_t ch) { return ch > 0x7f; })) {
+        use_unicode_parameter(*s_, column);
+        check_encoding = false;
+      }
     }
-    const char* v = CHAR(value);
-    buffers.strings_[column].push_back(v);
   }
 
-  obj.bind_strings(
-      column, buffers.strings_[column], reinterpret_cast<bool*>(buffers.nulls_[column].data()));
+  // nanodbc copies the strings and null indicators into its own binding buffers.
+  obj.bind_strings(column, strings, nulls.get());
 }
 
 template<typename T>
@@ -552,16 +601,10 @@ void odbc_result::bind_df(
   return;
 }
 
-std::vector<std::string> odbc_result::column_names(nanodbc::result const& r) {
-  std::vector<std::string> names;
-  names.reserve(num_columns_);
+Rcpp::CharacterVector odbc_result::column_names() const {
+  Rcpp::CharacterVector names(num_columns_);
   for (short i = 0; i < num_columns_; ++i) {
-    nanodbc::string_type name = r.column_name(i);
-    // Similar to the handling of string fields,
-    // convert to UTF-8 before returning to user ( if needed )
-    names.push_back(
-        column_name_encoder_->makeString(name.c_str(), name.c_str() + name.length())
-    );
+    SET_STRING_ELT(names, i, utils::to_r_string(r_->column_name(i)));
   }
   return names;
 }
@@ -667,7 +710,7 @@ double odbc_result::as_double(nanodbc::date const& dt) {
 }
 
 Rcpp::List odbc_result::create_dataframe(
-    std::vector<r_type> types, std::vector<std::string> names, int n) {
+    const std::vector<r_type>& types, const Rcpp::CharacterVector& names, int n) {
   int num_cols = types.size();
   Rcpp::List out(num_cols);
   out.attr("names") = names;
@@ -847,7 +890,7 @@ std::vector<r_type> odbc_result::column_types(nanodbc::result const& r) {
         break;
       default:
         types.push_back(string_t);
-        signal_unknown_field_type(type, r.column_name(i));
+        signal_unknown_field_type(type, from_nanodbc_string(r.column_name(i)));
         break;
       }
       break;
@@ -871,11 +914,14 @@ std::vector<r_type> odbc_result::column_types(nanodbc::result const& r) {
     case SQL_CHAR:
     case SQL_VARCHAR:
     case SQL_LONGVARCHAR:
-      types.push_back(string_t);
-      break;
     case SQL_WCHAR:
     case SQL_WVARCHAR:
     case SQL_WLONGVARCHAR:
+    case SQL_SS_XML:
+      // All character data is now retrieved through the Unicode ("W") API:
+      // narrow CHAR/VARCHAR columns are bound as SQL_C_WCHAR in nanodbc's
+      // auto_bind() exactly like NCHAR/NVARCHAR. There is no longer a distinct
+      // "native encoding" narrow path, so treat them all uniformly.
       types.push_back(ustring_t);
       break;
     case SQL_BINARY:
@@ -886,7 +932,7 @@ std::vector<r_type> odbc_result::column_types(nanodbc::result const& r) {
       break;
     default:
       types.push_back(string_t);
-      signal_unknown_field_type(type, r.column_name(i));
+      signal_unknown_field_type(type, from_nanodbc_string(r.column_name(i)));
       break;
     }
   }
@@ -902,7 +948,12 @@ bool odbc_result::nextResultSet(nanodbc::result& r) {
     // the number of columns.  This is
     // consistent with
     // https://dev.mysql.com/doc/c-api/8.0/en/c-api-prepared-call-statements.html
-    if (r.columns() && r.next()) {
+    const short ncols = r.columns();
+    if (!ncols)
+      continue;
+    // SQLMoreResults creates a new set of column bindings.
+    unbind_if_needed(r, ncols);
+    if (r.next()) {
       return true;
     }
   };
@@ -915,10 +966,11 @@ Rcpp::List odbc_result::result_to_dataframe(nanodbc::result& r, int n_max) {
 
   int n = (n_max < 0) ? 100 : n_max;
 
-  Rcpp::List out = create_dataframe(types, column_names(r), n);
+  Rcpp::List out = create_dataframe(types, column_names(), n);
   int row = 0;
 
   if (rows_fetched_ == 0 && n > 0) {
+    unbind_if_needed(r, num_columns_);
     complete_ = !r.next() && !nextResultSet(r);
   }
 
@@ -954,10 +1006,8 @@ Rcpp::List odbc_result::result_to_dataframe(nanodbc::result& r, int n_max) {
         assign_time(out, row, col, r);
         break;
       case string_t:
-        assign_string(out, row, col, r);
-        break;
       case ustring_t:
-        assign_ustring(out, row, col, r);
+        assign_string(out, row, col, r);
         break;
       case logical_t:
         assign_logical(out, row, col, r);
@@ -966,7 +1016,7 @@ Rcpp::List odbc_result::result_to_dataframe(nanodbc::result& r, int n_max) {
         assign_raw(out, row, col, r);
         break;
       default:
-        signal_unknown_field_type(types[col], r.column_name(col));
+        signal_unknown_field_type(types[col], from_nanodbc_string(r.column_name(col)));
         break;
       } // switch (types[col])
     } // for (size_t col = 0,... )
@@ -1026,8 +1076,11 @@ void odbc_result::assign_logical(
 }
 
 
-// Strings may be in the server's internal code page, so we need to re-encode
-// in UTF-8 if necessary.
+// Character columns are always retrieved through the ODBC "W" API, so nanodbc
+// returns them as the wide `string_type` (UTF-16). We transcode UTF-16 -> UTF-8
+// via `from_nanodbc_string()` and tag the [R] string CE_UTF8. This is
+// driver-independent: whatever the server-side charset, the driver converts to
+// UTF-16 on retrieval, so we never have to guess the client's ANSI code page.
 void odbc_result::assign_string(
     Rcpp::List& out, size_t row, short column, nanodbc::result& value) {
   SEXP res;
@@ -1035,30 +1088,11 @@ void odbc_result::assign_string(
   if (value.is_null(column)) {
     res = NA_STRING;
   } else {
-    auto str = value.get<std::string>(column);
+    nanodbc::string_type raw = value.get<nanodbc::string_type>(column);
     if (value.is_null(column)) {
       res = NA_STRING;
     } else {
-      res = output_encoder_->makeSEXP(str.c_str(), str.c_str() + str.length());
-    }
-  }
-  SET_STRING_ELT(out[column], row, res);
-}
-
-// unicode strings are converted to UTF-8 by nanodbc, so we just need to
-// mark the encoding.
-void odbc_result::assign_ustring(
-    Rcpp::List& out, size_t row, short column, nanodbc::result& value) {
-  SEXP res;
-
-  if (value.is_null(column)) {
-    res = NA_STRING;
-  } else {
-    auto str = value.get<std::string>(column);
-    if (value.is_null(column)) {
-      res = NA_STRING;
-    } else {
-      res = Rf_mkCharCE(str.c_str(), CE_UTF8);
+      res = utils::to_r_string(raw);
     }
   }
   SET_STRING_ELT(out[column], row, res);

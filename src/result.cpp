@@ -31,10 +31,9 @@ List result_fetch(result_ptr const& r, const int n_max = -1) {
 Rcpp::DataFrame result_column_info(result_ptr const& r) {
   auto result = r->result();
 
-  std::vector<std::string> names;
+  auto names = r->column_names();
   std::vector<std::string> field_type;
-  for (short i = 0; i < result->columns(); ++i) {
-    names.push_back(result->column_name(i));
+  for (short i = 0; i < names.size(); ++i) {
     field_type.push_back(std::to_string(result->column_datatype(i)));
   }
 
