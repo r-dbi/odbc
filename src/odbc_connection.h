@@ -54,6 +54,11 @@ public:
   bigint_map_t get_bigint_mapping() const;
 
 private:
+  // Buffers passed to the driver as connection attributes (e.g. the
+  // serialized `azure_token`). Drivers may read them again after connecting
+  // (e.g. msodbcsql's idle connection resiliency), so they must live as long
+  // as the connection. Declared before `c_` so they are destroyed after it.
+  std::list<std::shared_ptr<void>> buffer_context_;
   std::shared_ptr<nanodbc::connection> c_;
   std::unique_ptr<nanodbc::transaction> t_;
   odbc_result* current_result_;
