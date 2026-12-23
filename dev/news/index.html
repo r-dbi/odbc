@@ -39,7 +39,8 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="odbc-development-version">odbc (development version)<a class="anchor" aria-label="anchor" href="#odbc-development-version"></a></h2>
-<ul><li><p>The RStudio/Posit Connections Pane now lists stored procedures and functions alongside tables and views, enumerated via the ODBC <code>SQLProcedures</code> call, each with its own icon.</p></li>
+<ul><li><p>Fixed a crash (use-after-free) when connecting with <code>attributes = list(azure_token = ...)</code>, <code>sf_private_key</code> or <code>sf_private_key_password</code>: the attribute buffers now live as long as the connection. Microsoft ODBC Driver 18 for SQL Server read the freed access token when it reconnected in the background (<a href="https://github.com/r-dbi/odbc/issues/1062" class="external-link">#1062</a>).</p></li>
+<li><p>The RStudio/Posit Connections Pane now lists stored procedures and functions alongside tables and views, enumerated via the ODBC <code>SQLProcedures</code> call, each with its own icon.</p></li>
 <li><p>Snowflake: expanding a database in the Connections Pane now lists only that database’s schemas.</p></li>
 <li><p>Views once again show their icon in the RStudio Connections Pane.</p></li>
 <li><p><code><a href="https://dbi.r-dbi.org/reference/dbExistsTable.html" class="external-link">dbExistsTable()</a></code> no longer treats <code>_</code> as a wildcard on SQL Server.</p></li>
