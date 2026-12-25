@@ -408,3 +408,157 @@ test_that("DATABRICKS_CLIENT_ID still triggers M2M when AUTH_TYPE is not workloa
   expect_equal(auth$auth_client_secret, "def")
   expect_equal(auth$auth_flow, 1)
 })
+
+test_that("an open connection gets the token Workbench renewed", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = old"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  refreshed <- character()
+  local_mocked_bindings(
+    has_result = \(p) FALSE,
+    connection_refresh_credentials = function(p, credentials) {
+      refreshed <<- c(refreshed, credentials)
+    }
+  )
+  con <- new("Spark SQL", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+  workbench_track_token(con, list(host = "some-host", auth_accesstoken = "old"))
+  workbench_refresh_token(con)
+  expect_equal(refreshed, character())
+
+  writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
+  workbench_refresh_token(con)
+  workbench_refresh_token(con)
+  expect_equal(refreshed, "Auth_AccessToken=new")
+})
+
+test_that("only a token read from Workbench is tracked", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = wb"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  expect_true(is_workbench_token(list(
+    host = "some-host",
+    auth_accesstoken = "wb"
+  )))
+  expect_false(is_workbench_token(list(
+    host = "some-host",
+    auth_accesstoken = "pat"
+  )))
+  expect_false(is_workbench_token(list(host = "some-host")))
+})
+
+test_that("only Spark SQL connections are tracked", {
+  con <- new("OdbcConnection", ptr = new("externalptr"))
+  workbench_track_token(con, list(auth_accesstoken = "wb"))
+  expect_null(workbench_tokens[[obj_address(con@ptr)]])
+})
+
+test_that("an entry left by another connection at the same address is dropped", {
+  local_mocked_bindings(
+    connection_refresh_credentials = function(...) stop("not expected")
+  )
+  con <- new("Spark SQL", ptr = new("externalptr"))
+  key <- obj_address(con@ptr)
+  local({
+    # Stands in for the pointer of a connection that was garbage collected.
+    gone <- new.env()
+    workbench_tokens[[key]] <- new_weakref(
+      key = gone,
+      value = new_environment(list(host = "some-host", token = "old"))
+    )
+  })
+  gc()
+  withr::defer(workbench_forget_token(con))
+
+  expect_no_error(workbench_refresh_token(con))
+  expect_null(workbench_tokens[[key]])
+})
+
+test_that("a refresh the driver rejects warns once per renewed token", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = old"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  local_mocked_bindings(
+    has_result = \(p) FALSE,
+    connection_refresh_credentials = function(...) {
+      stop("Optional feature not implemented")
+    }
+  )
+  con <- new("Spark SQL", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+  workbench_track_token(con, list(host = "some-host", auth_accesstoken = "old"))
+
+  writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
+  expect_snapshot(workbench_refresh_token(con))
+  expect_no_warning(workbench_refresh_token(con))
+})
+
+test_that("no token is handed over while a result is open", {
+  cfg_file <- file.path(
+    withr::local_tempdir("posit-workbench"),
+    "databricks.cfg"
+  )
+  writeLines(c("[workbench]", "host = some-host", "token = new"), cfg_file)
+  withr::local_envvar(DATABRICKS_CONFIG_FILE = cfg_file)
+  local_mocked_bindings(
+    has_result = \(p) TRUE,
+    connection_refresh_credentials = function(...) stop("not expected")
+  )
+  con <- new("Spark SQL", ptr = new("externalptr"))
+  withr::defer(workbench_forget_token(con))
+  workbench_track_token(con, list(host = "some-host", auth_accesstoken = "old"))
+
+  expect_no_error(workbench_refresh_token(con))
+})
+
+test_that("a config file caught mid-rewrite yields no token", {
+  cfg_file <- withr::local_tempfile(
+    lines = c("[workbench]", "host = some-host", "token = a", "token = b")
+  )
+  expect_null(workbench_databricks_token("some-host", cfg_file))
+})
+
+test_that("Spark SQL calls that reach the server refresh the token first", {
+  refreshed <- 0
+  seen <- list()
+  record <- function(what) {
+    function(p, ...) {
+      seen[[what]] <<- list(...)
+      data.frame()
+    }
+  }
+  local_mocked_bindings(
+    workbench_refresh_token = function(conn) refreshed <<- refreshed + 1,
+    connection_sql_catalogs = \(p) "c",
+    connection_sql_tables = record("tables"),
+    connection_sql_columns = record("columns"),
+    connection_sql_procedures = record("procedures"),
+    connection_sql_procedure_columns = record("procedure_columns")
+  )
+  con <- new("Spark SQL", ptr = new("externalptr"), quote = "`")
+
+  odbcConnectionCatalogs(con)
+  expect_equal(refreshed, 1)
+
+  name <- DBI::SQL("`s`.`t`")
+  expect_no_message(odbcConnectionTables(con, name))
+  expect_no_message(odbcConnectionColumns(con, name))
+  expect_no_message(odbcConnectionProcedures(con, name))
+  expect_no_message(odbcConnectionProcedureColumns(con, name))
+  expect_equal(seen$tables$table_name, "t")
+  expect_equal(seen$tables$schema_name, "s")
+  expect_equal(seen$columns$table_name, "t")
+  expect_equal(seen$procedures$procedure_name, "t")
+  expect_equal(seen$procedures$schema_name, "s")
+  expect_equal(seen$procedure_columns$schema_name, "s")
+  expect_gte(refreshed, 5)
+})

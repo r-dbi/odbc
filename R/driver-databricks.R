@@ -1,5 +1,6 @@
 #' @include dbi-connection.R
 #' @include dbi-driver.R
+#' @include driver-spark.R
 NULL
 
 
@@ -130,9 +131,15 @@ setMethod(
       pwd = pwd,
       ...
     )
+    # Checked first, since connecting can take long enough for a renewal.
+    from_workbench <- is_workbench_token(args)
     # Perform some sanity checks on MacOS
     configure_simba(spark_simba_config(args$driver), action = "modify")
-    inject(dbConnect(odbc(), !!!args))
+    con <- inject(dbConnect(odbc(), !!!args))
+    if (from_workbench) {
+      workbench_track_token(con, args)
+    }
+    con
   }
 )
 
@@ -540,7 +547,7 @@ workbench_databricks_token <- function(host, cfg_file) {
   }
   line <- grepl("token = ", cfg, fixed = TRUE)
   token <- gsub("token = ", "", cfg[line])
-  if (nchar(token) == 0) {
+  if (length(token) != 1 || nchar(token) == 0) {
     return(NULL)
   }
   token
@@ -575,3 +582,243 @@ spark_simba_config <- function(driver) {
   }
   return(list(path = res, url = URL))
 }
+
+# Workbench renews the token in its config file before the token expires, but
+# an open connection keeps the token it was opened with and fails once that
+# token expires (#653). For connections opened with a Workbench token, hand the
+# driver the current token whenever Workbench has renewed it.
+#
+# Entries are keyed by the connection's pointer address and hold a weak
+# reference to the pointer. An entry whose connection was garbage collected
+# without dbDisconnect() is dropped at the next lookup of its address, so a
+# later connection that reuses the address does not inherit it.
+workbench_tokens <- new.env(parent = emptyenv())
+
+is_workbench_token <- function(args) {
+  cfg_file <- Sys.getenv("DATABRICKS_CONFIG_FILE")
+  token <- args$auth_accesstoken
+  !is.null(token) &&
+    grepl("posit-workbench", cfg_file, fixed = TRUE) &&
+    identical(workbench_databricks_token(args$host, cfg_file), token)
+}
+
+workbench_track_token <- function(conn, args) {
+  if (!is(conn, "Spark SQL")) {
+    return(invisible())
+  }
+  workbench_tokens[[obj_address(conn@ptr)]] <- new_weakref(
+    key = conn@ptr,
+    value = new_environment(list(
+      host = args$host,
+      cfg_file = Sys.getenv("DATABRICKS_CONFIG_FILE"),
+      token = args$auth_accesstoken
+    ))
+  )
+  invisible()
+}
+
+workbench_refresh_token <- function(conn) {
+  key <- obj_address(conn@ptr)
+  ref <- workbench_tokens[[key]]
+  if (is.null(ref)) {
+    return(invisible())
+  }
+  if (is.null(wref_key(ref))) {
+    env_unbind(workbench_tokens, key)
+    return(invisible())
+  }
+  # The driver refuses new credentials while a statement is open; the next call
+  # after the result is cleared hands them over.
+  if (has_result(conn@ptr)) {
+    return(invisible())
+  }
+  state <- wref_value(ref)
+  # The file can vanish or be caught mid-rewrite; skip this refresh then.
+  token <- tryCatch(
+    workbench_databricks_token(state$host, state$cfg_file),
+    error = function(cnd) NULL
+  )
+  if (is.null(token) || identical(token, state$token)) {
+    return(invisible())
+  }
+  # Recorded before the call, so a token the driver rejects is tried once and
+  # warned about once; the next renewal tries again.
+  state$token <- token
+  tryCatch(
+    connection_refresh_credentials(
+      conn@ptr,
+      build_connection_string(list(Auth_AccessToken = token))
+    ),
+    error = function(cnd) {
+      cli::cli_warn(
+        c(
+          "Can't hand the renewed Workbench token to this connection.",
+          i = "It keeps its current token until that expires."
+        ),
+        parent = cnd
+      )
+    }
+  )
+  invisible()
+}
+
+workbench_forget_token <- function(conn) {
+  env_unbind(workbench_tokens, obj_address(conn@ptr))
+  invisible()
+}
+
+# The calls that reach the server first hand the driver a renewed token. They
+# are methods on "Spark SQL", the class Databricks connections share (see
+# connection_parent_class()), as is odbcConnectionSchemas() in driver-spark.R.
+# Calls on an existing result, such as dbBind() and dbFetch(), keep the token
+# the connection has. SQL() names, a subclass of character, get methods that
+# unquote them as the OdbcConnection ones do, since the character methods would
+# otherwise win the dispatch, also for callNextMethod().
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod(
+  "dbSendQuery",
+  c("Spark SQL", "character"),
+  function(conn, statement, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod(
+  "dbSendStatement",
+  c("Spark SQL", "character"),
+  function(conn, statement, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod(
+  "dbAppendTable",
+  "Spark SQL",
+  function(conn, name, value, ..., row.names = NULL) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod("dbBegin", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod("dbCommit", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod("dbRollback", "Spark SQL", function(conn, ...) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+#' @rdname DBI-classes
+#' @usage NULL
+setMethod("dbDisconnect", "Spark SQL", function(conn, ...) {
+  workbench_forget_token(conn)
+  callNextMethod()
+})
+
+setMethod(
+  "odbcConnectionColumns",
+  c("Spark SQL", "character"),
+  function(conn, name, ..., exact = FALSE) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionColumns",
+  c("Spark SQL", "SQL"),
+  function(conn, name, ..., exact = FALSE) {
+    odbcConnectionColumns(
+      conn,
+      dbUnquoteIdentifier(conn, name)[[1]],
+      ...,
+      exact = exact
+    )
+  }
+)
+
+setMethod(
+  "odbcConnectionTables",
+  c("Spark SQL", "character"),
+  function(conn, name, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionTables",
+  c("Spark SQL", "SQL"),
+  function(conn, name, ...) {
+    odbcConnectionTables(conn, dbUnquoteIdentifier(conn, name)[[1]], ...)
+  }
+)
+
+setMethod("odbcConnectionCatalogs", "Spark SQL", function(conn) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod("odbcConnectionTableTypes", "Spark SQL", function(conn) {
+  workbench_refresh_token(conn)
+  callNextMethod()
+})
+
+setMethod(
+  "odbcConnectionProcedures",
+  c("Spark SQL", "character"),
+  function(conn, name, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionProcedures",
+  c("Spark SQL", "SQL"),
+  function(conn, name, ...) {
+    odbcConnectionProcedures(conn, dbUnquoteIdentifier(conn, name)[[1]], ...)
+  }
+)
+
+setMethod(
+  "odbcConnectionProcedureColumns",
+  c("Spark SQL", "character"),
+  function(conn, name, ...) {
+    workbench_refresh_token(conn)
+    callNextMethod()
+  }
+)
+
+setMethod(
+  "odbcConnectionProcedureColumns",
+  c("Spark SQL", "SQL"),
+  function(conn, name, ...) {
+    odbcConnectionProcedureColumns(
+      conn,
+      dbUnquoteIdentifier(conn, name)[[1]],
+      ...
+    )
+  }
+)
