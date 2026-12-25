@@ -6,7 +6,10 @@ using namespace Rcpp;
 using namespace nanodbc;
 
 // [[Rcpp::export]]
-void result_release(result_ptr r) { r.release(); }
+void result_release(result_ptr r) {
+  if (r.get() != nullptr) r->mark_user_cleared();
+  r.release();
+}
 
 // [[Rcpp::export]]
 bool result_active(result_ptr const& r) {

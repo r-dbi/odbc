@@ -33,6 +33,7 @@ odbc_result::odbc_result(
       complete_(0),
       bound_(false),
       immediate_(immediate),
+      user_cleared_(false),
       output_encoder_(c->output_encoder()),
       column_name_encoder_(c->column_name_encoder()) {
 
@@ -261,8 +262,11 @@ bool odbc_result::complete() {
 
 bool odbc_result::active() { return c_->is_current_result(this); }
 
+void odbc_result::mark_user_cleared() { user_cleared_ = true; }
+
 odbc_result::~odbc_result() {
   if (c_ != nullptr && active()) {
+    if (!user_cleared_) c_->abandon_current_result(); // GC'd, not cleared
     try {
       c_->set_current_result(nullptr);
     } catch (...) {
