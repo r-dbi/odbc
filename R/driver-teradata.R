@@ -98,7 +98,7 @@ setMethod("odbcDataType", "Teradata", function(con, obj, ...) {
     time = "TIME",
     binary = "BLOB",
     integer = "INTEGER",
-    int64 = "BIGINT",
+    int64 = "INTEGER",
     double = "FLOAT",
     character = "VARCHAR(255)",
     logical = "BYTEINT",

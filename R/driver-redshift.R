@@ -12,7 +12,7 @@ setMethod("odbcDataType", "Redshift", function(con, obj, ...) {
     datetime = "TIMESTAMP",
     date = "DATE",
     integer = "INTEGER",
-    int64 = "BIGINT",
+    int64 = "INTEGER",
     double = "DOUBLE PRECISION",
     character = "VARCHAR(255)",
     logical = "BOOLEAN",

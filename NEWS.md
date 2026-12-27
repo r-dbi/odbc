@@ -4,9 +4,9 @@
 
 * Views once again show their icon in the RStudio Connections Pane.
 
-* `dbExistsTable()` no longer treats `_` as a wildcard on SQL Server.
+* `dbCreateTable()` and `dbWriteTable()` now create `BIGINT` columns for `integer64` data on MySQL and PostgreSQL (#1044).
 
-* `dbCreateTable()` and `dbWriteTable()` now create `BIGINT` columns for `integer64` data on PostgreSQL, MySQL, and other backends with separate 32-bit and 64-bit integer types (#1044).
+* `dbExistsTable()` no longer treats `_` as a wildcard on SQL Server.
 
 # odbc 1.7.2
 

@@ -31,7 +31,7 @@ setMethod("odbcDataType", "Hive", function(con, obj, ...) {
     date = "DATE",
     binary = "BINARY",
     integer = "INT",
-    int64 = "BIGINT",
+    int64 = "INT",
     double = "DOUBLE",
     character = "STRING",
     logical = "BOOLEAN",

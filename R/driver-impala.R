@@ -16,7 +16,7 @@ setMethod("odbcDataType", "Impala", function(con, obj, ...) {
     datetime = "STRING",
     date = "VARCHAR(10)",
     integer = "INT",
-    int64 = "BIGINT",
+    int64 = "INT",
     double = "DOUBLE",
     character = "STRING",
     logical = "BOOLEAN",

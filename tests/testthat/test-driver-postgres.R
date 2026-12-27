@@ -17,6 +17,23 @@ test_that("creating and writing PostgreSQL tables preserves integer64 values", {
   expect_identical(sort(appended$id, na.last = TRUE), data$id)
 })
 
+test_that("explicit field.types take precedence for integer64 columns", {
+  con <- test_con("POSTGRES")
+  on.exit(dbDisconnect(con))
+  id <- bit64::as.integer64("9007199254740993")
+
+  dbWriteTable(
+    con,
+    "odbc_bigint_types",
+    data.frame(id = id, label = id),
+    field.types = c(label = "VARCHAR(32)"),
+    temporary = TRUE
+  )
+  out <- dbReadTable(con, "odbc_bigint_types")
+  expect_identical(out$id, id)
+  expect_identical(out$label, as.character(id))
+})
+
 test_that("PostgreSQL", {
   DBItest::make_context(
     odbc(),

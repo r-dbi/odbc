@@ -78,24 +78,25 @@ odbc_write_table <- function(
     dbRemoveTable(conn, name)
   }
 
-  value <- value[,, drop = FALSE]
-  values <- sqlData(conn, row.names = row.names, value)
+  values <- sqlData(conn, row.names = row.names, value[,, drop = FALSE])
   if (!found || overwrite) {
-    fields <- values
-    int64 <- vapply(value, inherits, logical(1), "integer64")
-    if (
-      any(int64) &&
-        dbDataType(conn, bit64::integer64()) != dbDataType(conn, integer())
-    ) {
-      # Bind as decimal strings, but use the driver's wide integer type for the table.
-      for (name_int64 in names(value)[int64]) {
-        fields[[name_int64]] <- value[[name_int64]]
+    if (inherits(conn, c("MySQL", "PostgreSQL"))) {
+      # sqlData() converts integer64 columns to strings for binding.
+      int64 <- vapply(value, bit64::is.integer64, logical(1))
+      keep <- setdiff(names(value)[int64], names(field.types))
+      if (length(keep)) {
+        types <- vapply(
+          keep,
+          \(col) dbDataType(conn, value[[col]]),
+          character(1)
+        )
+        field.types <- c(field.types, types)
       }
     }
     dbCreateTable(
       conn = conn,
       name = name,
-      fields = fields,
+      fields = values,
       field.types = field.types,
       row.names = NULL,
       temporary = temporary
