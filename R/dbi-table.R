@@ -80,6 +80,19 @@ odbc_write_table <- function(
 
   values <- sqlData(conn, row.names = row.names, value[,, drop = FALSE])
   if (!found || overwrite) {
+    if (inherits(conn, c("MySQL", "PostgreSQL"))) {
+      # sqlData() converts integer64 columns to strings for binding.
+      int64 <- vapply(value, bit64::is.integer64, logical(1))
+      keep <- setdiff(names(value)[int64], names(field.types))
+      if (length(keep)) {
+        types <- vapply(
+          keep,
+          \(col) dbDataType(conn, value[[col]]),
+          character(1)
+        )
+        field.types <- c(field.types, types)
+      }
+    }
     dbCreateTable(
       conn = conn,
       name = name,

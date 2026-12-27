@@ -17,7 +17,7 @@ setMethod("odbcDataType", "MySQL", function(con, obj, ...) {
     time = "TIME",
     binary = "BLOB",
     integer = "INTEGER",
-    int64 = "INTEGER",
+    int64 = "BIGINT",
     double = "DOUBLE",
     character = "TEXT",
     logical = "TINYINT",

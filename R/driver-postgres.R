@@ -17,7 +17,7 @@ setMethod("odbcDataType", "PostgreSQL", function(con, obj, ...) {
     time = "TIME",
     binary = "bytea",
     integer = "INTEGER",
-    int64 = "INTEGER",
+    int64 = "BIGINT",
     double = "DOUBLE PRECISION",
     character = "TEXT",
     logical = "BOOLEAN",

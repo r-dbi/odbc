@@ -1,5 +1,20 @@
 skip_if_no_unixodbc()
 
+test_that("MySQL compares integer64 columns without losing precision", {
+  con <- test_con("MYSQL")
+  on.exit(dbDisconnect(con))
+  data <- data.frame(
+    id = bit64::as.integer64(c("9007199254740992", "9007199254740993"))
+  )
+
+  dbWriteTable(con, "odbc_bigint_filter", data, temporary = TRUE)
+  out <- dbGetQuery(
+    con,
+    "SELECT id FROM odbc_bigint_filter WHERE id > 9007199254740992"
+  )
+  expect_identical(out$id, data$id[2])
+})
+
 test_that("MySQL", {
   DBItest::make_context(
     odbc(),
